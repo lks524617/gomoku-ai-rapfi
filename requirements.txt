@@ -1,0 +1,13 @@
+# rapfi_bridge.py 仅使用 Python 标准库，无需额外依赖。
+# 以下依赖用于 ResNet18 蒸馏服务与 Rapfi 官方 NNUE 训练器。
+numpy>=1.24
+torch>=2.3
+
+# 官方 pytorch-nnue-trainer 依赖（也可在 third_party/pytorch-nnue-trainer 目录执行 pip install .）
+accelerate>=0.26
+configargparse>=1.5
+PyYAML>=6.0
+tqdm>=4.65
+tensorboard>=2.14
+lz4>=4.3
+pykeops>=2.1

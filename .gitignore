@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+
+# 模型 / 数据 / 训练产物（不进版本库）
+*.pt
+*.pth
+*.ckpt
+*.bin
+*.lz4
+*.npz
+data/
+run_dirs/
+runs/
+weights/
+rapfi-data/
+rapfi-runs/
+rapfi-weights/
+
+# 上游与引擎二进制由用户自行准备
+third_party/
+rapfi-upstream/
+rapfi-native/
+
+# 日志与本地状态
+*.log
+*.pid
+.DS_Store
+Thumbs.db
+
+# WorkBuddy 工作区元数据
+.workbuddy/
