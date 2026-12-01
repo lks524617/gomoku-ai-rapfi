@@ -19,14 +19,41 @@ def _path_from_env(name, default):
     return os.path.abspath(os.path.expanduser(value)) if value else default
 
 
-# 引擎二进制不包含在本仓库中。请用 RAPFI_ENGINE_DIR 指向 Rapfi 的 rapfi-native 目录，
-# 或把该目录放到仓库的 third_party/rapfi-native 下。
-ENGINE_DIR = _path_from_env(
-    "RAPFI_ENGINE_DIR", os.path.join(ROOT, "third_party", "rapfi-native"))
-if not os.path.isdir(ENGINE_DIR):
-    legacy = os.path.join(ROOT, "rapfi-native")
-    if os.path.isdir(legacy):
-        ENGINE_DIR = legacy
+# 引擎二进制不包含在本仓库中。定位优先级：
+#   RAPFI_ENGINE_DIR 环境变量 > 仓库 third_party/rapfi-native > 桌面最新版 Meter Gomoku。
+def _detect_engine_dir():
+    env = os.environ.get("RAPFI_ENGINE_DIR", "").strip()
+    if env:
+        p = os.path.abspath(os.path.expanduser(env))
+        if os.path.isdir(p):
+            return p
+    for p in (os.path.join(ROOT, "third_party", "rapfi-native"),
+              os.path.join(ROOT, "rapfi-native"),
+              os.path.join(HERE, "third_party", "rapfi-native")):
+        if os.path.isdir(p):
+            return p
+    desk = os.path.join(os.path.expanduser("~"), "Desktop")
+    preferred = os.path.join(desk, "Meter Gomoku New v4.52", "rapfi-native")
+    if os.path.isdir(preferred):
+        return preferred
+    cands = []
+    try:
+        for name in os.listdir(desk):
+            if "Meter Gomoku" not in name:
+                continue
+            p = os.path.join(desk, name, "rapfi-native")
+            exe = os.path.join(p, "RapfiEngine-avx2.exe")
+            if os.path.isdir(p) and os.path.isfile(exe):
+                cands.append((os.path.getmtime(exe), p))
+    except Exception:
+        pass
+    if cands:
+        cands.sort(reverse=True)
+        return cands[0][1]
+    return os.path.join(desk, "Meter Gomoku4.516", "rapfi-native")
+
+
+ENGINE_DIR = _detect_engine_dir()
 
 
 def find_html():
@@ -318,8 +345,15 @@ class RapfiEngine:
             if cur is None:
                 continue
             if s.startswith("INFO EVAL "):
-                try: cur["score"] = int(s.split()[-1])
-                except ValueError: pass
+                ev = s.split()[-1]
+                try:
+                    cur["score"] = int(ev)
+                except ValueError:
+                    # 杀棋分值形如 +M15 / -M15，映射为大分值供显示与胜率归一化
+                    mm = re.match(r'^([+-])M(\d+)$', ev)
+                    if mm:
+                        sign = 1 if mm.group(1) == '+' else -1
+                        cur["score"] = sign * (30000 - int(mm.group(2)) * 100)
             elif s.startswith("INFO WINRATE "):
                 try: cur["wr"] = float(s.split()[-1])
                 except ValueError: pass
@@ -498,8 +532,10 @@ class RapfiEngine:
                 need_restart = True
             if ponder is not None:
                 self._send_nowait("INFO PONDERING %d" % self.ponder)
-            if max_depth:
-                self._send_nowait("INFO MAX_DEPTH %d" % int(max_depth))
+            # 关键修复：分析模式逐层加深会下发浅 max_depth，若后续搜索不重置，
+            # 引擎会永久停留在浅深度（棋力骤降）。因此每次搜索都显式下发该指令。
+            md = max(1, min(99, int(max_depth))) if max_depth else 99
+            self._send_nowait("INFO MAX_DEPTH %d" % md)
             if rule_changed:
                 self._send_nowait("INFO RULE %d" % self.rule)
                 need_restart = True
