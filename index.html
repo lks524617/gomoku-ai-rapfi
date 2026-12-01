@@ -609,7 +609,7 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
 <div class="wrap">
   <div class="thead">
     <div>
-      <h1>自对弈训练器 · 全功能实验台 v5.3</h1>
+      <h1>自对弈训练器 · 全功能实验台 v5.4</h1>
       <p>v4.8 在 v4.7 全链路上补齐<strong>自由度与可观测性</strong>：ResNet18 模式可实时调网络规模（32→256 通道 / 5→15 残差块）、SE 注意力、学习率、batch、梯度累积、回放池、8 向增强、价值头权重，无需重启服务；仪表盘补全训练步数 / Top3 / 价值 MAE / 学习率曲线 / 回放池 / 参数量 / 设备。保留 Rapfi 官方训练器、7 权重自对弈、蒸馏与样本池。</p>
     </div>
     <div class="badge" id="runBadge">待机</div>
@@ -711,8 +711,8 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
 
       <div class="card">
         <h3>训练效果对照实验 <em id="abInfo">未运行</em></h3>
-        <p class="hint">用<strong>当前实战权重</strong>与<strong>未训练默认权重</strong>在相同开局、相同思考预算下双色对弈。注意：官方/ResNet 模式训练出的网络不会自动改写这 7 项实战权重。</p>
-        <div class="f"><label>对局组数（每组 2 局：各执一次黑/白）</label><input type="number" id="inABPairs" value="10" min="2" max="20"></div>
+        <p class="hint">用<strong>当前实战权重</strong>与<strong>未训练默认权重</strong>在相同思考预算下双色对弈。每组使用<strong>两个不同开局</strong>（不能用镜像开局：确定性引擎镜像对弈必然一胜一负，永远 50:50）。注意：官方/ResNet 模式训练出的网络不会自动改写这 7 项实战权重。</p>
+        <div class="f"><label>对局组数（每组 2 局：不同开局，各执一次黑/白）</label><input type="number" id="inABPairs" value="10" min="2" max="20"></div>
         <div class="f"><label>对照测试每手思考上限（毫秒，建议 ≥300；120ms 和棋率极高）</label><input type="number" id="inABMs" value="300" min="40" max="600"></div>
         <div class="row">
           <button class="btn main" id="btnABRun" type="button">开始对照测试</button>
@@ -1023,7 +1023,11 @@ async function runABTest(){
   const budget=budgetFor(ms), ps=ensurePairs(), tasks=[];
   for(let j=0;j<pairsN;j++){
     const op=VAL_OPEN[j%VAL_OPEN.length];
-    tasks.push({opening:op,candBlack:true},{opening:mirror(op),candBlack:false});
+    /* v5.4：第二局不能再是 op 的镜像。双方都是确定性搜索，镜像局面会
+       必然走出一胜一负，得分率恒为 50%、Elo 恒为 0，测试完全没有分辨力。 */
+    let op2=VAL_OPEN[(j*7+5)%VAL_OPEN.length];
+    if(op2===mirror(op)||op2===op)op2=VAL_OPEN[(j*11+9)%VAL_OPEN.length];
+    tasks.push({opening:op,candBlack:true},{opening:op2,candBlack:false});
   }
   let next=0,wins=0,losses=0,draws=0,decWins=0,decLosses=0,pt=0;
   const pairPt=new Array(pairsN).fill(0);
@@ -1058,7 +1062,10 @@ async function runABTest(){
   const score=pt/n;
   const mean=pairPt.reduce((a,b)=>a+b,0)/pairsN;
   let va=0;for(const p of pairPt)va+=(p-mean)*(p-mean);
-  const se=pairsN>1?Math.sqrt(va/(pairsN*(pairsN-1))):Math.sqrt(score*(1-score)/n);
+  const seRaw=pairsN>1?Math.sqrt(va/(pairsN*(pairsN-1))):Math.sqrt(score*(1-score)/n);
+  /* v5.4：镜像配对会让每对都是一胜一负，pair 方差恒为 0；
+     此时必须用二项标准误，否则 CI 会塌成 50.0–50.0 的假精确。 */
+  const se=seRaw<1e-9?Math.sqrt(score*(1-score)/n):seRaw;
   const lo=Math.max(0,score-1.96*se),hi=Math.min(1,score+1.96*se);
   const decN=decWins+decLosses, drawRate=draws/n;
   let verdict='差异不显著（建议加局数）';
@@ -1067,6 +1074,7 @@ async function runABTest(){
   else if(hi<0.5)verdict='训练后反而更弱（95% 置信）';
   else if(score>=0.55)verdict='倾向训练有效，但证据不足';
   else if(score<=0.45)verdict='倾向训练变弱，但证据不足';
+  if(seRaw<1e-9)verdict='配对零方差，测试结构失效（疑似镜像开局）';
   const elo=abElo(score);
   let txt='当前权重 '+wins+' 胜 / '+losses+' 负 / '+draws+' 和 · 决胜局 '+decWins+'胜/'+decLosses+'负'
     +' · 和棋率 '+(drawRate*100).toFixed(1)+'% · 得分率 '+(score*100).toFixed(1)+'%'
@@ -1089,8 +1097,13 @@ async function evaluate(w,opponents,ms,n,tag,setKey,round){
   for(let j=0;j<m;j++){
     const op=openings[(j*5+round*3)%openings.length];
     const opp=opponents[(j+round)%opponents.length];
+    /* v5.4：与对照实验同步修复。训练评估此前也用镜像开局做双色配对，
+       确定性搜索下每对必为一胜一负，候选永远拿不到有效信号 —— 这是
+       “练了三万盘 Elo 却不涨”的核心原因。 */
+    let op2=openings[(j*7+round*5+4)%openings.length];
+    if(op2===mirror(op)||op2===op)op2=openings[(j*11+round*7+6)%openings.length];
     tasks.push({opp:opp,opening:op,candBlack:true},
-               {opp:opp,opening:mirror(op),candBlack:false});
+               {opp:opp,opening:op2,candBlack:false});
   }
   const pairScore=new Array(m).fill(0);
   let next=0,wins=0,losses=0,draws=0,done=0,defWins=0,defN=0,decWins=0,decLosses=0,decN=0;
