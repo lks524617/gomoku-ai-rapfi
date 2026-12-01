@@ -212,6 +212,41 @@ details.card-fold:not([open]){padding-bottom:11px}
   .panel{overflow:visible;padding-right:0}
 }
 
+
+/* ---- 棋谱库 ---- */
+#bookModal{position:fixed;inset:0;z-index:60;display:none;background:rgba(16,13,9,.62);backdrop-filter:blur(4px);padding:clamp(10px,2.5vw,30px)}
+#bookModal.on{display:grid;place-items:center}
+.book-win{width:min(1160px,100%);height:min(790px,100%);background:var(--panel);border:1px solid var(--line2);border-radius:14px;box-shadow:0 22px 64px rgba(0,0,0,.4);display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden}
+.book-head{display:flex;align-items:center;gap:10px;padding:11px 14px;background:var(--bg1);border-bottom:1px solid var(--line)}
+.book-head h2{margin:0;font-size:15px;letter-spacing:.3px}
+.book-stat{font-size:11.5px;color:var(--muted);margin-left:auto;font-family:var(--mono)}
+.book-x{border:1px solid var(--line2);background:var(--panel);color:var(--muted);width:30px;height:30px;border-radius:8px;font-size:19px;line-height:1;cursor:pointer}
+.book-x:hover{color:var(--bad);border-color:var(--bad)}
+.book-body{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(320px,.92fr);min-height:0}
+.book-left{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
+.book-search{display:flex;gap:7px;padding:10px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.book-search input{flex:1 1 180px;min-width:0;background:var(--bg1);border:1px solid var(--line);color:var(--text);font:inherit;font-size:12.5px;padding:8px 10px;border-radius:8px;outline:none}
+.book-search input:focus{border-color:var(--accent)}
+.book-search input#bookYear{flex:0 1 150px;font-family:var(--mono)}
+.book-list-head{display:grid;grid-template-columns:84px minmax(0,1.5fr) minmax(0,1fr) 44px 40px;gap:6px;padding:7px 11px;font-size:10.5px;color:var(--faint);border-bottom:1px solid var(--line);background:var(--bg1)}
+#bookList{flex:1;min-height:0;overflow:auto}
+.book-row{display:grid;grid-template-columns:84px minmax(0,1.5fr) minmax(0,1fr) 44px 40px;gap:6px;padding:7px 11px;border-bottom:1px solid var(--line);font-size:11.5px;cursor:pointer;align-items:center}
+.book-row:hover,.book-row.sel{background:var(--accent-soft)}
+.book-row>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.book-row .ev b{font-weight:600;color:var(--text)}
+.book-row .nm{color:var(--muted)}
+.book-row .res{font-family:var(--mono);color:var(--accent)}
+.book-row .mc{font-family:var(--mono);color:var(--faint);text-align:right}
+.book-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 11px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+.book-foot .sp{flex:1}
+.book-right{display:flex;flex-direction:column;min-height:0;padding:12px;gap:9px;overflow:auto}
+#bookBoard{display:block;width:100%;max-width:380px;aspect-ratio:1/1;margin:0 auto;border-radius:9px;box-shadow:0 0 0 1px rgba(92,55,17,.55),0 10px 24px rgba(40,24,7,.22)}
+.book-info{font-size:11.5px;line-height:1.7;color:var(--muted);min-height:58px}
+.book-info b{color:var(--text)}
+.book-nav,.book-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.book-nav .btn,.book-actions .btn{min-height:31px;padding:5px 9px;font-family:var(--mono)}
+.book-actions .btn{font-family:inherit;flex:1 1 auto}
+@media(max-width:840px){.book-body{grid-template-columns:1fr;grid-template-rows:minmax(240px,45%) minmax(0,1fr)}.book-left{border-right:0;border-bottom:1px solid var(--line)}#bookBoard{max-width:300px}}
 </style>
 </head>
 <body>
@@ -249,6 +284,7 @@ window.addEventListener('error', function (e) {
         <button type="button" data-v="dark">深</button>
         <button type="button" data-v="dusk">暮</button>
       </div>
+      <button class="pill btn-pill" id="btnBook" type="button" title="搜索 RenjuNet 16.6 万盘职业棋谱">棋谱库</button>
       <button class="pill btn-pill" id="btnTrainer" type="button">训练器 →</button>
       <button class="pill btn-pill" id="btnTrainerPopup" type="button" title="在独立窗口打开训练器，可切到别的标签页后台挂机">独立训练 ↗</button>
     </div>
@@ -3213,7 +3249,7 @@ function loadLizzieStones(){
   if (lizzieStone.black) return;
   const b = new Image(), w = new Image();
   let loaded = 0;
-  const done = () => { if (++loaded === 2) draw(); };
+  const done = () => { if (++loaded === 2) { draw(); if (typeof bookDraw === 'function') bookDraw(); } };
   b.onload = done; w.onload = done;
   b.src = LIZZIE_BLACK_PNG; w.src = LIZZIE_WHITE_PNG;
   lizzieStone.black = b; lizzieStone.white = w;
@@ -4328,6 +4364,11 @@ cv.addEventListener('keydown', e => {
 });
 /* 全局快捷键：←/→ 步进棋谱，Home/End 首尾，空格自动播放，A 分析，L 实时 */
 document.addEventListener('keydown', e => {
+  const bm = el('bookModal');
+  if (bm && bm.classList.contains('on')) {
+    if (e.key === 'Escape') { e.preventDefault(); closeBook(); }
+    return;
+  }
   const tag = (e.target && e.target.tagName) || '';
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -4762,8 +4803,345 @@ async function diagMock(){
 }
 on('btnDiag', 'click', () => { diagReal().catch(e => diagLog('诊断失败: ' + e)); });
 on('btnDiagMock', 'click', () => { diagMock().catch(e => diagLog('自测失败: ' + e)); });
+
+/* ================= 棋谱库（RenjuNet db-cache-v2，166361 盘） ================= */
+const BOOK = {
+  ready:false, loading:false, failed:false, games:[], hay:[], years:null,
+  shown:[], current:null, currentIndex:-1, moves:[], step:0, flip:false,
+  bookWood:null, meta:null
+};
+let bookInitPromise = null;
+function bookStatus(t){ const e = el('bookStatus'); if (e) e.textContent = t; }
+function bookStat(t){ const e = el('bookStat'); if (e) e.textContent = t; }
+function bookEsc(s){
+  return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+function loadBookData(){
+  return new Promise((resolve, reject) => {
+    if (window.GOMOKU_BOOK_GZ) return resolve();
+    const s = document.createElement('script');
+    s.src = 'book-data.js';
+    s.onload = () => window.GOMOKU_BOOK_GZ ? resolve() : reject(new Error('book-data.js 未定义棋谱数据'));
+    s.onerror = () => reject(new Error('未找到 book-data.js，请把它放在软件同一目录'));
+    document.head.appendChild(s);
+  });
+}
+async function gunzipToText(b64){
+  const bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  if (typeof DecompressionStream === 'undefined') throw new Error('当前浏览器不支持 gzip 解压，请用新版 Edge / Chrome');
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return await new Response(stream).text();
+}
+function initBook(){
+  if (BOOK.ready) return Promise.resolve();
+  if (bookInitPromise) return bookInitPromise;
+  bookInitPromise = (async () => {
+    bookStat('正在载入棋谱数据库…');
+    try {
+      await loadBookData();
+      const gzData = window.GOMOKU_BOOK_GZ;
+      const text = await gunzipToText(gzData);
+      try { delete window.GOMOKU_BOOK_GZ; } catch (e) {}   /* 解压后释放 10MB base64 */
+      const lines = text.split('\n');
+      const games = [], hay = [], years = [];
+      for (let i = 1; i < lines.length; i++) {
+        const ln = lines[i];
+        if (!ln) continue;
+        const f = ln.split('\t');
+        if (f.length < 9) continue;
+        const g = {
+          id:f[0], tid:f[1], event:f[2], date:f[3], round:f[4],
+          black:f[5], white:f[6], result:f[7], rule:f[8], moves:(f[9] || '')
+        };
+        games.push(g);
+        hay.push((g.event + ' ' + g.black + ' ' + g.white + ' ' + g.rule).toLowerCase());
+        const y = parseInt(g.date.slice(0, 4), 10);
+        years.push(y > 0 ? y : 0);
+      }
+      if (!games.length) throw new Error('棋谱数据为空');
+      BOOK.games = games; BOOK.hay = hay; BOOK.years = years;
+      BOOK.meta = window.GOMOKU_BOOK_META || {};
+      BOOK.ready = true;
+      bookStat(games.length.toLocaleString() + ' 盘 · ' + (BOOK.meta.players || '?') + ' 棋手');
+      bookStatus('就绪：输入棋手或赛事后回车');
+    } catch (e) {
+      BOOK.failed = true;
+      bookStat('棋谱库不可用');
+      bookStatus('载入失败：' + (e && e.message ? e.message : e));
+    }
+    return BOOK.ready;
+  })();
+  return bookInitPromise;
+}
+function bookYearRange(){
+  const raw = el('bookYear').value.trim();
+  if (!raw) return [0, 9999];
+  const m = raw.match(/^(\d{4})\s*-\s*(\d{4})$/);
+  if (m) return [parseInt(m[1], 10), parseInt(m[2], 10)];
+  const y = parseInt(raw, 10);
+  return Number.isFinite(y) ? [y, y] : [0, 9999];
+}
+function doBookSearch(){
+  if (!BOOK.ready) { bookStatus('数据库尚未就绪'); return; }
+  const q = el('bookQuery').value.trim().toLowerCase();
+  const yr = bookYearRange(), y1 = yr[0], y2 = yr[1];
+  const wide = !q;
+  const out = [], cap = q ? 1500 : 0;
+  for (let i = 0; i < BOOK.games.length; i++) {
+    if (q && BOOK.hay[i].indexOf(q) < 0) continue;
+    if ((y1 || y2 < 9999) && (!BOOK.years[i] || BOOK.years[i] < y1 || BOOK.years[i] > y2)) continue;
+    out.push(i);
+    if (cap && out.length >= cap) break;
+  }
+  if (wide) {
+    out.sort((a, b) => String(BOOK.games[b].date).localeCompare(String(BOOK.games[a].date)));
+    if (out.length > 1500) out.length = 1500;
+  }
+  BOOK.shown = out;
+  renderBookList();
+  bookStatus(out.length ? ('找到 ' + out.length + ' 盘' + (out.length >= 1500 ? '（仅显示前 1500）' : '')) : '没有匹配的对局');
+  if (out.length) selectBookGame(out[0]);
+  else { BOOK.current = null; BOOK.moves = []; BOOK.step = 0; bookDraw(); bookUpdateInfo(); }
+}
+function bookSearchWithInit(){
+  initBook().then(ok => { if (ok) doBookSearch(); });
+}
+function renderBookList(){
+  const box = el('bookList');
+  if (!box) return;
+  const resName = r => r === 'B' ? '黑胜' : (r === 'W' ? '白胜' : (r === 'D' ? '和棋' : '?'));
+  let html = '';
+  for (let k = 0; k < BOOK.shown.length; k++) {
+    const i = BOOK.shown[k], g = BOOK.games[i];
+    const mc = g.moves ? g.moves.trim().split(/\s+/).length : 0;
+    html += '<div class="book-row" data-i="' + i + '"><span>' + bookEsc(g.date) + '</span>'
+      + '<span class="ev"><b>' + bookEsc(g.event || '未命名赛事') + '</b><br><span class="nm">' + bookEsc(g.black) + '</span></span>'
+      + '<span class="nm">' + bookEsc(g.white) + '</span><span class="res">' + resName(g.result) + '</span>'
+      + '<span class="mc">' + mc + '</span></div>';
+  }
+  box.innerHTML = html || '<div style="padding:22px;text-align:center;color:var(--faint);font-size:12px">没有匹配的对局，换个棋手名试试</div>';
+  markBookRow();
+}
+function markBookRow(){
+  document.querySelectorAll('#bookList .book-row').forEach(r => r.classList.toggle('sel', Number(r.dataset.i) === BOOK.currentIndex));
+}
+function parseBookMoves(s){
+  const out = [], seen = new Uint8Array(N * N), re = /([a-o])(\d{1,2})/g;
+  let m;
+  while ((m = re.exec(s || ''))) {
+    const x = m[1].charCodeAt(0) - 97, row = parseInt(m[2], 10);
+    if (row < 1 || row > 15) continue;
+    const idx = (15 - row) * N + x;   /* RenjuNet 行号从下往上 */
+    if (seen[idx]) continue;
+    seen[idx] = 1; out.push(idx);
+  }
+  return out;
+}
+function selectBookGame(i){
+  const g = BOOK.games[i];
+  if (!g) return;
+  BOOK.current = g; BOOK.currentIndex = i;
+  BOOK.moves = parseBookMoves(g.moves);
+  BOOK.step = BOOK.moves.length;
+  markBookRow(); bookDraw(); bookUpdateInfo();
+}
+function bookStep(d){
+  if (!BOOK.moves.length) { toast('先选一盘棋谱'); return; }
+  BOOK.step = Math.max(0, Math.min(BOOK.moves.length, BOOK.step + d));
+  bookDraw(); bookUpdateInfo();
+}
+function bookUpdateInfo(){
+  const g = BOOK.current;
+  if (!g) { el('bookInfo').textContent = '选一盘棋谱查看逐手回放'; el('bookPos').textContent = '0 / 0'; return; }
+  const res = g.result === 'B' ? '黑胜' : (g.result === 'W' ? '白胜' : (g.result === 'D' ? '和棋' : '未知'));
+  el('bookInfo').innerHTML = '<b>' + bookEsc(g.event || '未命名赛事') + '</b><br>'
+    + bookEsc(g.black) + '（黑） vs ' + bookEsc(g.white) + '（白）<br>'
+    + bookEsc(g.date) + ' · ' + res + ' · ' + bookEsc(g.rule) + ' · 共 ' + BOOK.moves.length + ' 手';
+  el('bookPos').textContent = BOOK.step + ' / ' + BOOK.moves.length;
+}
+function bookDraw(){
+  const cv = el('bookBoard');
+  if (!cv) return;
+  const g = cv.getContext('2d'), S = cv.width;
+  const pad = Math.max(12, Math.round(S * 0.055)), cell = (S - 2 * pad) / 14;
+  g.clearRect(0, 0, S, S);
+  if (!BOOK.bookWood) {
+    const old = woodTex; woodTex = null; buildWoodTexture(S);
+    BOOK.bookWood = woodTex.canvas; woodTex = old;
+  }
+  g.drawImage(BOOK.bookWood, 0, 0, S, S);
+  g.save();
+  g.strokeStyle = 'rgba(255,244,211,.32)'; g.lineWidth = Math.max(1.2, cell * .05);
+  g.translate(.6, .8); g.beginPath();
+  for (let k = 0; k < N; k++) {
+    const a = pad + k * cell;
+    g.moveTo(pad, a); g.lineTo(S - pad, a); g.moveTo(a, pad); g.lineTo(a, S - pad);
+  }
+  g.stroke(); g.restore();
+  g.strokeStyle = 'rgba(69,38,8,.82)'; g.lineWidth = Math.max(1, cell * .034);
+  g.beginPath();
+  for (let k = 0; k < N; k++) {
+    const a = pad + k * cell;
+    g.moveTo(pad, a); g.lineTo(S - pad, a); g.moveTo(a, pad); g.lineTo(a, S - pad);
+  }
+  g.stroke();
+  g.strokeStyle = 'rgba(64,35,6,.9)'; g.lineWidth = Math.max(1.6, cell * .07);
+  g.strokeRect(pad - .5, pad - .5, cell * 14 + 1, cell * 14 + 1);
+  for (const p of [[3,3],[11,3],[3,11],[11,11],[7,7]]) {
+    const sx = pad + p[0] * cell, sy = pad + p[1] * cell, sr = Math.max(2.4, cell * .1);
+    g.beginPath(); g.arc(sx, sy, sr, 0, 6.2832); g.fillStyle = 'rgba(58,32,6,.88)'; g.fill();
+  }
+  const n = Math.min(BOOK.step, BOOK.moves.length), r = cell * .43;
+  const sh = lizzieShadow(r, false);
+  for (let i = 0; i < n; i++) {
+    let x = BOOK.moves[i] % N, y = (BOOK.moves[i] / N) | 0;
+    if (BOOK.flip) { x = N - 1 - x; y = N - 1 - y; }
+    const cx = pad + x * cell, cy = pad + y * cell;
+    g.drawImage(sh.canvas, cx - sh.center, cy - sh.center);
+    const img = (i % 2 === 0) ? lizzieStone.black : lizzieStone.white;
+    if (img && img.complete && img.naturalWidth) g.drawImage(img, cx - r, cy - r, Math.round(2 * r) + 1, Math.round(2 * r) + 1);
+    else {
+      g.beginPath(); g.arc(cx, cy, r, 0, 6.2832);
+      g.fillStyle = (i % 2 === 0) ? '#171b21' : '#fbfbf7'; g.fill();
+      g.strokeStyle = 'rgba(0,0,0,.3)'; g.lineWidth = 1; g.stroke();
+    }
+    if (i === n - 1) {
+      g.beginPath(); g.arc(cx, cy, Math.max(1.8, r * .28), 0, 6.2832);
+      g.fillStyle = '#e04335'; g.fill();
+    }
+  }
+}
+function openBook(){
+  const m = el('bookModal');
+  if (!m) return;
+  m.classList.add('on');
+  setTimeout(() => { if (el('bookQuery')) el('bookQuery').focus(); }, 40);
+  bookSearchWithInit();
+}
+function closeBook(){
+  const m = el('bookModal');
+  if (m) m.classList.remove('on');
+}
+function importBookGame(){
+  if (!BOOK.current || !BOOK.moves.length) { toast('先选一盘棋谱'); return; }
+  aiSeq++;
+  const b = new Int8Array(N * N), h = [];
+  for (let i = 0; i < BOOK.moves.length; i++) {
+    const idx = BOOK.moves[i];
+    if (b[idx]) continue;
+    const col = (i % 2 === 0) ? BLACK : WHITE;
+    b[idx] = col; h.push({ idx:idx, color:col });
+  }
+  board = b; history = h;
+  turn = (h.length % 2 === 0) ? BLACK : WHITE;
+  viewK = null; gameOver = false; winCells = null; thinking = false; analyzing = false;
+  hintMoves = []; cands = []; pvLine = []; wrHistory = []; forbidPts = [];
+  lastDepth = 0; lastNodes = 0; lastTT = 0;
+  cursorIdx = h.length ? h[h.length - 1].idx : 7 * N + 7;
+  mode = 'normal';
+  document.querySelectorAll('#segMode button').forEach(x => x.classList.toggle('active', x.dataset.v === 'normal'));
+  elThink.classList.remove('on'); elOverlay.classList.remove('on');
+  wrShown = 0.5; setWr(0.5); hideMate(); drawSpark();
+  syncUi(); draw(); renderMoveList(); renderCands(); renderPvText(); updateNavPos();
+  scheduleLive(150);
+  closeBook();
+  toast('已导入棋谱：' + h.length + ' 手，可用棋盘上方按钮复盘');
+}
+function exportBookSgf(){
+  const g = BOOK.current;
+  if (!g || !BOOK.moves.length) { toast('先选一盘棋谱'); return; }
+  const sc = s => String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/\]/g, '\\]');
+  const re = g.result === 'B' ? 'B+' : (g.result === 'W' ? 'W+' : (g.result === 'D' ? 'DRAW' : '?'));
+  let s = '(;FF[4]GM[4]CA[UTF-8]AP[GomokuAI-Library:2.0]SZ[15]';
+  s += 'EV[' + sc(g.event) + ']PB[' + sc(g.black) + ']PW[' + sc(g.white) + ']RE[' + re
+     + ']RU[' + sc(g.rule) + ']DT[' + sc(g.date) + ']';
+  if (g.tid) s += 'GC[https://www.renju.net/tournament/' + sc(g.tid) + '/game/' + sc(g.id) + '/]';
+  for (let i = 0; i < BOOK.moves.length; i++) {
+    const idx = BOOK.moves[i], x = idx % N, row = N - ((idx / N) | 0);
+    const col = String.fromCharCode(97 + x);
+    const rw = String.fromCharCode(97 + (BOOK.flip ? (row - 1) : (N - row)));
+    s += ';' + (i % 2 === 0 ? 'B' : 'W') + '[' + col + rw + ']';
+  }
+  s += ')';
+  try {
+    const url = URL.createObjectURL(new Blob([s], { type:'application/x-go-sgf' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = 'renjunet-' + g.id + '.sgf'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    toast('已导出 SGF');
+  } catch (e) { toast('导出失败：' + e.message); }
+}
+document.addEventListener('DOMContentLoaded', () => {
+  if (el('btnBook')) el('btnBook').addEventListener('click', openBook);
+  if (el('bookClose')) el('bookClose').addEventListener('click', closeBook);
+  if (el('bookModal')) el('bookModal').addEventListener('click', e => { if (e.target === el('bookModal')) closeBook(); });
+  if (el('bookGo')) el('bookGo').addEventListener('click', bookSearchWithInit);
+  for (const id of ['bookQuery','bookYear']) if (el(id)) el(id).addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); bookSearchWithInit(); }
+  });
+  if (el('bookList')) {
+    el('bookList').addEventListener('click', e => {
+      const row = e.target.closest('.book-row');
+      if (row) selectBookGame(Number(row.dataset.i));
+    });
+    el('bookList').addEventListener('dblclick', e => {
+      const row = e.target.closest('.book-row');
+      if (row) { selectBookGame(Number(row.dataset.i)); importBookGame(); }
+    });
+  }
+  if (el('bookFirst')) el('bookFirst').addEventListener('click', () => { BOOK.step = 0; bookDraw(); bookUpdateInfo(); });
+  if (el('bookLast')) el('bookLast').addEventListener('click', () => { BOOK.step = BOOK.moves.length; bookDraw(); bookUpdateInfo(); });
+  if (el('bookPrev')) el('bookPrev').addEventListener('click', () => bookStep(-1));
+  if (el('bookNext')) el('bookNext').addEventListener('click', () => bookStep(1));
+  if (el('bookFlip')) el('bookFlip').addEventListener('click', () => { BOOK.flip = !BOOK.flip; bookDraw(); });
+  if (el('bookImport')) el('bookImport').addEventListener('click', importBookGame);
+  if (el('bookSgf')) el('bookSgf').addEventListener('click', exportBookSgf);
+});
+
 })();
+
 </script>
+
+<div id="bookModal" aria-hidden="true">
+  <div class="book-win">
+    <div class="book-head">
+      <h2>棋谱库 · RenjuNet</h2>
+      <span class="book-stat" id="bookStat"> ready </span>
+      <button class="book-x" id="bookClose" type="button" title="关闭 (Esc)">×</button>
+    </div>
+    <div class="book-body">
+      <div class="book-left">
+        <div class="book-search">
+          <input id="bookQuery" placeholder="搜索棋手 / 赛事，如 Nakamura / 中村茂 / World" autocomplete="off">
+          <input id="bookYear" placeholder="年份 2006 或 2000-2010" title="年份筛选" autocomplete="off">
+          <button class="btn primary" id="bookGo" type="button">搜索</button>
+        </div>
+        <div class="book-list-head"><span>日期</span><span>赛事 / 黑方</span><span>白方</span><span>结果</span><span>手数</span></div>
+        <div id="bookList"></div>
+        <div class="book-foot"><span id="bookStatus">正在准备棋谱数据库…</span><span class="sp"></span><span>单击预览 · 双击导入主界面</span></div>
+      </div>
+      <div class="book-right">
+        <canvas id="bookBoard" width="760" height="760" aria-label="棋谱预览棋盘"></canvas>
+        <div class="book-info" id="bookInfo">选一盘棋谱查看逐手回放</div>
+        <div class="book-nav">
+          <button class="btn" id="bookFirst" type="button" title="回到开局">⏮</button>
+          <button class="btn" id="bookPrev" type="button" title="上一手">◀</button>
+          <span class="navpos" id="bookPos">0 / 0</span>
+          <button class="btn" id="bookNext" type="button" title="下一手">▶</button>
+          <button class="btn" id="bookLast" type="button" title="走到最后">⏭</button>
+          <button class="btn" id="bookFlip" type="button" title="翻转棋盘">⇅ 翻转</button>
+        </div>
+        <div class="book-actions">
+          <button class="btn primary" id="bookImport" type="button">导入主界面</button>
+          <button class="btn" id="bookSgf" type="button">导出 SGF</button>
+        </div>
+        <p class="hintline">RenjuNet 棋谱行号从下往上递增；导入主界面后可用棋盘上方的 ⏮ ◀ ▶ ⏭ 复盘。</p>
+      </div>
+    </div>
+  </div>
+</div>
+
 </body>
 </html>
 
