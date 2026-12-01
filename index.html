@@ -607,8 +607,8 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
 <div class="wrap">
   <div class="thead">
     <div>
-      <h1>自对弈训练器 · Rapfi 官方训练器版 v4.7</h1>
-      <p>v4.7 默认走<strong>Rapfi 官方 pytorch-nnue-trainer</strong>：用原生引擎自对弈生成官方 simple_binary 数据集，直接调用官方 train.py 训练 NNUE（mix6），再用官方 export.py 导出 Rapfi 引擎可读权重。原有 ResNet18 蒸馏、7 权重自对弈、样本池与后台窗口仍保留。</p>
+      <h1>自对弈训练器 · 全功能实验台 v4.8</h1>
+      <p>v4.8 在 v4.7 全链路上补齐<strong>自由度与可观测性</strong>：ResNet18 模式可实时调网络规模（32→256 通道 / 5→15 残差块）、SE 注意力、学习率、batch、梯度累积、回放池、8 向增强、价值头权重，无需重启服务；仪表盘补全训练步数 / Top3 / 价值 MAE / 学习率曲线 / 回放池 / 参数量 / 设备。保留 Rapfi 官方训练器、7 权重自对弈、蒸馏与样本池。</p>
     </div>
     <div class="badge" id="runBadge">待机</div>
   </div>
@@ -631,7 +631,7 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
         <div class="f"><label>每手思考时间（毫秒）</label><input type="number" id="inMs" value="120" min="20" max="3000"></div>
         <div class="f"><label>并行对局数（1–8 组，每组 2 线程）</label><input type="number" id="inTh" value="2" min="1" max="8"></div>
         <div class="f"><label>每候选对当前局数（偶数，≥ 8；自动双色配对）</label><input type="number" id="inBatch" value="24" min="8" max="40" step="2"></div>
-        <div class="f"><label>初始扰动幅度 σ</label><input type="number" id="inSigma" value="0.12" min="0.02" max="0.5" step="0.01"></div>
+        <div class="f"><label>初始扰动幅度 σ（失败时最多放大到 0.20，防止噪声震荡）</label><input type="number" id="inSigma" value="0.10" min="0.02" max="0.20" step="0.01"></div>
         <div class="f" id="officialParams"><label>官方训练器：自对弈局数 / 每局手数 / 引擎每手毫秒</label>
           <div class="row" style="gap:6px">
             <input type="number" id="inOffGames" value="8" min="1" max="64" style="flex:1">
@@ -644,6 +644,50 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
             <input type="number" id="inOffIters" value="200" min="10" max="2000000" style="flex:1">
             <input type="number" id="inOffBatch" value="128" min="8" max="1024" style="flex:1">
           </div>
+        </div>
+        <!-- v4.8：网络结构与训练超参（参考 GomokuAI_ResNet18/network.py，运行时可调） -->
+        <div id="resnetTune" style="display:none;border-top:1px dashed var(--line2);margin-top:10px;padding-top:9px">
+          <div class="f"><label>网络规模（改结构会重建网络并清空该网络权重）</label>
+            <select id="inArch">
+              <option value="auto">硬件自适应（自动检测显存/CPU）</option>
+              <option value="tiny">极小 · 32通道/5块 · ~0.03M</option>
+              <option value="small">小 · 64通道/7块 · ~0.4M</option>
+              <option value="medium">中 · 128通道/7块 · ~1.6M</option>
+              <option value="large">大 · 192通道/10块 · ~5M</option>
+              <option value="huge">超大 · 256通道/15块 · ~12M</option>
+            </select>
+          </div>
+          <div class="f"><label>SE 通道注意力</label>
+            <select id="inSE"><option value="1">开启（推荐）</option><option value="0">关闭（更快）</option></select>
+          </div>
+          <div class="f"><label>学习率 / 权重衰减 / 价值头权重</label>
+            <div class="row" style="gap:6px">
+              <input type="number" id="inLR" value="0.001" min="0.00001" max="0.01" step="0.0001" style="flex:1" title="基础学习率">
+              <input type="number" id="inWD" value="0.0001" min="0" max="0.01" step="0.0001" style="flex:1" title="AdamW 权重衰减">
+              <input type="number" id="inVW" value="0.5" min="0" max="2" step="0.05" style="flex:1" title="价值损失权重">
+            </div>
+          </div>
+          <div class="f"><label>每批 epoch / batch / 梯度累积</label>
+            <div class="row" style="gap:6px">
+              <input type="number" id="inEpochs" value="2" min="1" max="20" style="flex:1">
+              <input type="number" id="inBS" value="32" min="4" max="128" style="flex:1">
+              <input type="number" id="inAccum" value="1" min="1" max="8" style="flex:1">
+            </div>
+          </div>
+          <div class="f"><label>回放池容量 / 标签平滑</label>
+            <div class="row" style="gap:6px">
+              <input type="number" id="inReplay" value="12000" min="200" max="60000" style="flex:1">
+              <input type="number" id="inSmooth" value="0.02" min="0" max="0.2" step="0.01" style="flex:1">
+            </div>
+          </div>
+          <div class="f"><label>8 向对称增强</label>
+            <select id="inAug"><option value="1">开启（推荐）</option><option value="0">关闭</option></select>
+          </div>
+          <div class="row">
+            <button class="btn sm" id="btnCfgApply" type="button">应用配置</button>
+            <button class="btn sm" id="btnCfgRead" type="button">读取服务端配置</button>
+          </div>
+          <p class="hint" id="cfgInfo">等待连接 ResNet18 服务…</p>
         </div>
         <div class="row">
           <button class="btn main" id="btnStart" type="button">开始训练</button>
@@ -693,10 +737,22 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
           <div class="stat good"><b id="stTop1">-</b><small>ResNet Top1</small></div>
           <div class="stat"><b id="stOffIter">-</b><small>官方迭代</small></div>
           <div class="stat good"><b id="stOffWeight">无</b><small>引擎权重</small></div>
+          <div class="stat"><b id="stStep">0</b><small>网络训练步数</small></div>
+          <div class="stat"><b id="stEpoch">0</b><small>累计 epoch</small></div>
+          <div class="stat good"><b id="stTop3">-</b><small>Top3 命中率</small></div>
+          <div class="stat"><b id="stVmae">-</b><small>价值头 MAE</small></div>
+          <div class="stat"><b id="stLR">-</b><small>当前学习率</small></div>
+          <div class="stat"><b id="stBuf">0</b><small>回放池样本</small></div>
+          <div class="stat"><b id="stParams">-</b><small>网络参数量</small></div>
+          <div class="stat good"><b id="stDevice">-</b><small>训练设备</small></div>
         </div>
         <div class="chart-wrap">
           <canvas id="chart" width="720" height="192"></canvas>
           <div class="chart-legend">累计基准评分 <b id="chartNow">1500</b> · 与“对默认基准”同一口径（累计对默认权重的战绩）</div>
+        </div>
+        <div class="chart-wrap" style="margin-top:8px">
+          <canvas id="lossChart" width="720" height="192"></canvas>
+          <div class="chart-legend">损失 <b id="lossNow">—</b> · Top1 <b id="top1Now">—</b> · Top3 <b id="top3Now">—</b>（ResNet 训练曲线，每批次记录）</div>
         </div>
       </div>
 
@@ -737,6 +793,9 @@ const VAL_OPEN=[81,99,66,43,181,101,123,58,166,74,134,116];
 
 let base=Object.assign({},DEF), champion=Object.assign({},DEF), pending=null;
 let samples=[],agree=null,teacherWorker=null,resnetStats={loss:null,acc:null};
+/* v4.8：完整的网络训练统计（来自 ResNetBridge /api/status） */
+let netState={step:0,epochs:0,samples_seen:0,lr:null,buffer_size:0,params:null,device:null,
+              top3:null,value_mae:null,history:[],cfg:null,arch:null};
 let officialStats={iter:0,total:0,weights:[]};
 let state={batch:0,games:0,accepted:0,tried:0,rejected:0,streak:0,rating:1500,sigma:0.10,history:[],valScores:[],baseWins:0,baseN:0,sens:{}};
 let lastEval=null,lastVal=null,lastBaseDef=null,selfChecked=false,stopFlag=false,running=false,liveState=[];
@@ -865,6 +924,7 @@ function ensurePairs(){
   freePairs();
   for(let i=0;i<n;i++)pairs.push({id:i,black:new GameWorker(),white:new GameWorker()});
   $('liveBoards').innerHTML='';liveState=new Array(n).fill(null);
+  for(let i=0;i<n;i++){_liveSig[i]='';_snapSig[i]='';_snapAt[i]=0;}
   for(let i=0;i<n;i++){
     const d=document.createElement('div');d.className='mini';
     const c=document.createElement('canvas');c.width=132;c.height=132;
@@ -994,6 +1054,28 @@ function drawChart(){
   g.strokeStyle=getComputedStyle(document.body).getPropertyValue('--accent').trim()||'#b9791f';g.lineWidth=2;g.stroke();
   const last=pts[pts.length-1];g.beginPath();g.arc(last[0],last[1],3.5,0,6.2832);g.fillStyle='#e7a53a';g.fill();
 }
+/* v4.8：ResNet 训练曲线（loss 用左轴归一化，Top1/Top3 用 0–1 直接画） */
+function drawLossChart(){
+  const cv=$('lossChart');if(!cv)return;
+  const g=cv.getContext('2d'),W=cv.width,H=cv.height;
+  g.clearRect(0,0,W,H);
+  g.strokeStyle='rgba(130,120,100,.28)';g.lineWidth=1;
+  for(let i=1;i<4;i++){const y=H*i/4;g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke();}
+  const h=netState.history||[];if(h.length<2)return;
+  const losses=h.map(x=>Number(x.loss)||0),lo=Math.min(...losses),hi=Math.max(...losses),span=Math.max(0.05,hi-lo);
+  const px=i=>i/(h.length-1)*W;
+  const pyLoss=x=>H-8-((Number(x.loss)-lo)/span)*(H-20);
+  const pyRate=x=>H-8-((Number(x.acc)||0)*(H-20));
+  const line=(fn,color)=>{g.beginPath();h.forEach((x,i)=>{const y=fn(x);i?g.lineTo(px(i),y):g.moveTo(px(i),y);});g.strokeStyle=color;g.lineWidth=1.8;g.stroke();};
+  line(pyLoss,'#b9791f');
+  line(pyRate,'#3f8f63');
+  const line3=x=>H-8-((Number(x.top3)||0)*(H-20));
+  if(h.some(x=>x.top3!=null))line(line3,'rgba(63,143,99,.45)');
+  const last=h[h.length-1];
+  $('lossNow').textContent=last.loss!=null?Number(last.loss).toFixed(4):'—';
+  $('top1Now').textContent=last.acc!=null?pct(last.acc):'—';
+  $('top3Now').textContent=last.top3!=null?pct(last.top3):'—';
+}
 function render(){
   $('stBatch').textContent=state.batch;
   $('stGames').textContent=state.games;
@@ -1010,13 +1092,59 @@ function render(){
   $('stTop1').textContent=resnetStats.acc==null?'-':pct(resnetStats.acc);
   $('stOffIter').textContent=officialStats.total?(officialStats.iter+'/'+officialStats.total):'-';
   $('stOffWeight').textContent=officialStats.weights.length?(officialStats.weights.length+' 个'):'无';
+  $('stStep').textContent=netState.step||0;
+  $('stEpoch').textContent=netState.epochs||0;
+  $('stTop3').textContent=netState.top3!=null?pct(netState.top3):'-';
+  $('stVmae').textContent=netState.value_mae!=null?Number(netState.value_mae).toFixed(3):'-';
+  $('stLR').textContent=netState.lr!=null?Number(netState.lr).toFixed(5):'-';
+  $('stBuf').textContent=netState.buffer_size||0;
+  $('stParams').textContent=netState.params?Number(netState.params).toLocaleString():'-';
+  $('stDevice').textContent=netState.device||'-';
   $('chartNow').textContent=state.rating;
   $('wShow').innerHTML=NUMK.map(k=>'<span>'+k+' <b>'+fmt(k,base[k])+'</b></span>').join('');
-  drawChart();
+  drawChart();drawLossChart();
 }
-function drawMini(cv,st){
-  const g=cv.getContext('2d'),S=cv.width,pad=10,cell=(S-2*pad)/14;
-  g.clearRect(0,0,S,S);
+/* v4.8：把 ResNetBridge/status 的返回写入统计状态 */
+function applyNetStatus(st){
+  if(!st)return;
+  netState.step=Number(st.step)||0;
+  netState.epochs=Number(st.epochs)||0;
+  netState.samples_seen=Number(st.samples_seen)||0;
+  netState.lr=st.lr!=null?Number(st.lr):null;
+  netState.buffer_size=Number(st.buffer_size)||0;
+  netState.params=st.params!=null?Number(st.params):null;
+  netState.device=st.device||null;
+  netState.top3=st.last_top3!=null?Number(st.last_top3):null;
+  netState.value_mae=st.last_value_mae!=null?Number(st.last_value_mae):null;
+  netState.history=Array.isArray(st.history)?st.history.slice(-40):[];
+  netState.cfg=st.cfg||null;
+  netState.arch=st.arch||null;
+  if(st.cfg){
+    const set=(id,v)=>{const e=$(id);if(e&&v!=null)e.value=v;};
+    set('inLR',st.cfg.base_lr);set('inWD',st.cfg.weight_decay);set('inVW',st.cfg.value_weight);
+    set('inEpochs',st.cfg.epochs);set('inBS',st.cfg.batch);set('inAccum',st.cfg.accum);
+    set('inReplay',st.cfg.replay);set('inSmooth',st.cfg.smoothing);
+    if(st.cfg.augment!=null)$('inAug').value=st.cfg.augment?'1':'0';
+  }
+  const arch=st.arch||{};
+  if(st.arch){
+    const filters=Number(arch.filters)||0;
+    const tier=filters<=32?'tiny':filters<=64?'small':filters<=128?'medium':filters<=192?'large':'huge';
+    $('inArch').value=tier;
+    $('inSE').value=arch.se===false?'0':'1';
+    $('cfgInfo').textContent='在线 · '+Number(st.params||0).toLocaleString()+' 参数 · '+arch.filters+'ch/'+arch.blocks+'块'
+      +(arch.se===false?'（无 SE）':'（SE）')+' · '+(st.device||'')+' · 已训练 '+netState.step+' 步 / '+netState.epochs+' epoch';
+  }else{
+    $('cfgInfo').textContent='已连接 · '+Number(st.params||0).toLocaleString()+' 参数 · '+(st.device||'');
+  }
+  render();
+}
+/* v4.8：木纹+网格背景做离屏缓存，避免每帧重画 18 条贝塞尔曲线（大屏卡顿主因之一） */
+const _miniBgCache={};
+function miniBg(S){
+  if(_miniBgCache[S])return _miniBgCache[S];
+  const bg=document.createElement('canvas');bg.width=S;bg.height=S;
+  const g=bg.getContext('2d'),pad=10,cell=(S-2*pad)/14;
   const wg=g.createLinearGradient(0,0,S,S);
   wg.addColorStop(0,'#f0d4a2');wg.addColorStop(.55,'#e4c188');wg.addColorStop(1,'#d3a465');
   g.fillStyle=wg;g.fillRect(0,0,S,S);
@@ -1025,6 +1153,12 @@ function drawMini(cv,st){
   g.strokeStyle='rgba(74,45,12,.6)';g.lineWidth=1;g.beginPath();
   for(let i=0;i<15;i++){const p=pad+i*cell;g.moveTo(pad,p);g.lineTo(S-pad,p);g.moveTo(p,pad);g.lineTo(p,S-pad);}g.stroke();
   g.fillStyle='rgba(74,45,12,.7)';for(const p of [[3,3],[11,3],[3,11],[11,11],[7,7]]){g.beginPath();g.arc(pad+p[0]*cell,pad+p[1]*cell,1.6,0,6.2832);g.fill();}
+  _miniBgCache[S]=bg;return bg;
+}
+function drawMini(cv,st){
+  const g=cv.getContext('2d'),S=cv.width,pad=10,cell=(S-2*pad)/14;
+  g.clearRect(0,0,S,S);
+  g.drawImage(miniBg(S),0,0);
   if(!st)return;
   for(let k=0;k<225;k++){
     const v=st.board[k];if(!v)continue;const x=pad+(k%15)*cell,y=pad+((k/15)|0)*cell,r=cell*.42;
@@ -1036,12 +1170,29 @@ function drawMini(cv,st){
     g.strokeStyle=v===1?'rgba(255,255,255,.14)':'rgba(90,78,58,.38)';g.lineWidth=.7;g.stroke();
   }
 }
-let livePending=false;
+const _liveSig=new Array(8).fill('');       // canvas 重绘签名
+const _snapSig=new Array(8).fill('');       // 已上报云端的签名（脏检查）
+const _snapAt=new Array(8).fill(0);         // 每槽位上次上报时间（节流）
 function scheduleLive(){if(livePending)return;livePending=true;requestAnimationFrame(()=>{livePending=false;drawLive();});}
 function drawLive(){
+  const now=Date.now();
   $('liveBoards').querySelectorAll('canvas').forEach((cv,i)=>{
-    const st=liveState[i];drawMini(cv,st);
-    const cap=$('liveCap'+i);if(cap)cap.textContent=st?st.label+' · '+st.moves+'手 · '+(st.winner===1?'黑胜':st.winner===2?'白胜':st.winner===-1?'和局':st.cur===1?'黑行':'白行'):'对局组 '+(i+1)+'：空闲';
+    const st=liveState[i];
+    const sig=st?(st.board.join('')+'|'+st.moves+'|'+st.cur+'|'+st.winner):'';
+    if(sig!==_liveSig[i]){
+      _liveSig[i]=sig;drawMini(cv,st);
+      const cap=$('liveCap'+i);if(cap)cap.textContent=st?st.label+' · '+st.moves+'手 · '+(st.winner===1?'黑胜':st.winner===2?'白胜':st.winner===-1?'和局':st.cur===1?'黑行':'白行'):'对局组 '+(i+1)+'：空闲';
+    }
+    /* 线上协作：仅当某盘的棋盘内容变化、且距上次上报 ≥250ms 才 postMessage。 */
+    if(running&&st){
+      const snapSig=st.board.join('')+'|'+st.moves;
+      if(snapSig!==_snapSig[i]&&now-_snapAt[i]>=250){
+        _snapSig[i]=snapSig;_snapAt[i]=now;
+        try{host.postMessage({t:'GOMOKU_LIVE_SNAP',magic:MAGIC,slot:i,
+          board:st.board.join(''),moves:st.moves,label:st.label||'',
+          games:state.games,batch:state.batch,rating:state.rating,samples:samples.length},'*');}catch(e){}
+      }
+    }
   });
   const act=liveState.filter(Boolean).length;
   $('liveInfo').textContent=running?(act+'/'+(pairs.length||0)+' 组进行中'):'训练已停止';
@@ -1099,7 +1250,7 @@ async function validateStage(ms,n){
     log('✓ 验证通过 '+pending.name+'：对当前 '+pct(ch.score)+'（优势 +'+gain.toFixed(3)+'），对默认 '+pct(vDef.score)+'，权重已晋级','ok');
     syncGame();
   }else{
-    state.rejected++;state.streak++;state.sigma=Math.min(0.26,state.sigma*1.2);
+    state.rejected++;state.streak++;state.sigma=Math.min(0.20,state.sigma*1.12);
     log('✗ 验证丢弃 '+pending.name+'：对当前 '+pct(ch.score)+'（优势 '+gain.toFixed(3)+'），对默认 '+pct(vDef.score)+'，不退步='+(noRegress?'是':'否'),'dim');
   }
   pending=null;
@@ -1227,7 +1378,7 @@ async function runResnetBatch(){
   const RB=host&&host.ResNetBridge;
   if(!RB){log('ResNet18 服务未接入主页面','bad');return;}
   let st=null;
-  try{st=await RB.status();}
+  try{st=await RB.status();applyNetStatus(st);}
   catch(e){log('ResNet18 服务未启动：请先双击“启动ResNet18蒸馏.bat”','bad');return;}
   state.batch++;state.tried++;
   if(samples.length<32){
@@ -1239,18 +1390,26 @@ async function runResnetBatch(){
     if(!fresh.length){log('采标失败：Rapfi 未返回有效着法，请确认桥接在线后重新开始','bad');stopFlag=true;return;}
   }
   if(samples.length<8){log('有效标注不足 8 条，无法训练 ResNet18','bad');stopFlag=true;return;}
-  const use=samples.slice(-600);
+  const use=samples.slice(-Math.min(2000,Math.max(200,Number($('inReplay').value)||12000)));
+  const ep=Math.max(1,Math.min(20,Number($('inEpochs').value)||2));
+  const bs=Math.max(4,Math.min(128,Number($('inBS').value)||32));
   $('runInfo').textContent='批次 '+state.batch+' · ResNet18 训练中';
-  log('Alpha-SE 蒸馏：'+use.length+' 条样本 · '+Number(st.params||0).toLocaleString()+' 参数'+(st.arch_name?' · '+st.arch_name:'')+' · 训练 2 epoch','hl');
-  const r=await RB.train(use,2,32);
+  log('Alpha-SE 蒸馏：'+use.length+' 条样本 · '+Number(st.params||0).toLocaleString()+' 参数 · '+ep+' epoch × batch '+bs,'hl');
+  const r=await RB.train(use,ep,bs,{accum:Math.max(1,Math.min(8,Number($('inAccum').value)||1))});
   if(!r||!r.ok){log('ResNet18 训练失败：'+((r&&r.error)||'无响应'),'bad');return;}
   resnetStats={loss:r.result.loss,acc:r.result.acc};
+  if(r.history&&r.history.length){netState.history=r.history.slice(-40);drawLossChart();}
+  if(r.params)netState.params=Number(r.params);
   state.rating=ratingOf(Math.max(.05,Math.min(.95,resnetStats.acc)));
   state.history.push({batch:state.batch,rating:state.rating,score:resnetStats.acc});
   if(state.history.length>80)state.history.shift();
   save();render();drawChart();
   log('✓ ResNet18 完成：loss '+Number(resnetStats.loss).toFixed(4)+' · 验证 Top1 '+pct(resnetStats.acc)
+      +(r.result.top3!=null?' · Top3 '+pct(r.result.top3):'')
+      +(r.result.value_mae!=null?' · 价值MAE '+Number(r.result.value_mae).toFixed(3):'')
       +' · 累计 '+r.result.epoch+' epoch / '+(st.step||0)+'→'+(r.result.step||0)+' 步','ok');
+  /* 同步一次完整状态，补全 Top3/价值MAE/学习率/回放池/参数量到仪表盘 */
+  try{applyNetStatus(await RB.status());}catch(e){}
 }
 /* v4.7：Rapfi 官方训练器全链路。状态机轮询服务的采样/训练/导出状态。 */
 async function runOfficialBatch(){
@@ -1343,7 +1502,9 @@ async function runBatch(){
     {w:perturb(base,state.sigma),name:'扰动'},
     {w:perturb(base,state.sigma*1.6),name:'探索'}
   ];
-  const quickN=Math.max(6,Math.round(n/3/2)*2);
+  /* v4.8：粗筛局数从 6 提到 ≥12。6 局双色配对的 SE 高达 ±20%，
+     噪声会把"运气好的候选"选进完整评估，是训练不稳定的主要来源。 */
+  const quickN=Math.max(12,Math.round(n/2/2)*2);
   const quick=[];
   for(let i=0;i<cands.length&&!stopFlag;i++){
     $('runInfo').textContent='批次 '+state.batch+' · 粗筛 '+cands[i].name;
@@ -1379,7 +1540,7 @@ async function runBatch(){
     pending={w:targeted?Object.assign({},best.w):mix(base,best.w,0.6),name:best.name,batch:state.batch};
     log('候选 '+best.name+' 进入独立开局验证（对当前优势 +'+margin.toFixed(3)+'）','hl');
   }else{
-    state.streak++;state.sigma=Math.min(0.26,state.sigma*1.15);
+    state.streak++;state.sigma=Math.min(0.20,state.sigma*1.10);
     log('保持当前权重（对当前优势 '+margin.toFixed(3)+'，不退步='+(noRegress?'是':'否')+'）',margin<0?'bad':'dim');
     if(state.streak>=5){
       base=Object.assign({},champion);state.streak=0;state.sigma=0.10;
@@ -1408,11 +1569,48 @@ async function loop(){
     if(!stopFlag)await new Promise(r=>setTimeout(r,30));
   }
   clearInterval(hb);
-  freePairs();liveState=[];$('runBadge').textContent='待机';$('runInfo').textContent='训练已停止';
+  freePairs();liveState=[];_liveSig.fill('');_snapSig.fill('');_snapAt.fill(0);
+  $('runBadge').textContent='待机';$('runInfo').textContent='训练已停止';
   $('btnStart').disabled=false;$('btnStop').disabled=true;running=false;
   $('liveBoards').innerHTML='';$('liveInfo').textContent='训练已停止';
   log('训练停止，线程池已释放','hl');
 }
+/* v4.8：读取/应用 ResNet 网络结构与超参 */
+async function refreshNetStatus(){
+  const RB=host&&host.ResNetBridge;
+  if(!RB){$('cfgInfo').textContent='ResNet18 服务未接入（桌面版启动服务后可用）';return;}
+  try{applyNetStatus(await RB.status());}
+  catch(e){$('cfgInfo').textContent='ResNet18 服务未启动：'+e.message;}
+}
+$('btnCfgRead').addEventListener('click',async()=>{
+  await refreshNetStatus();log('已读取 ResNet 服务端配置','ok');
+});
+$('btnCfgApply').addEventListener('click',async()=>{
+  if(running){log('请先停止训练再应用配置','bad');return;}
+  const RB=host&&host.ResNetBridge;
+  if(!RB){log('ResNet18 服务未接入','bad');return;}
+  const cfg={
+    base_lr:Number($('inLR').value)||1e-3, weight_decay:Number($('inWD').value)||0,
+    value_weight:Number($('inVW').value)||0.5, epochs:Number($('inEpochs').value)||2,
+    batch:Number($('inBS').value)||32, accum:Number($('inAccum').value)||1,
+    replay:Number($('inReplay').value)||12000, smoothing:Number($('inSmooth').value)||0,
+    augment:$('inAug').value==='1'
+  };
+  const payload={cfg:cfg};
+  const av=$('inArch').value;
+  if(av!=='auto'){
+    const TIERS={tiny:[32,5,16,16,64],small:[64,7,16,16,64],medium:[128,7,32,32,128],large:[192,10,48,48,192],huge:[256,15,48,48,192]};
+    const t=TIERS[av]||TIERS.medium;
+    payload.arch={filters:t[0],blocks:t[1],policy_channels:t[2],value_channels:t[3],value_hidden:t[4],se:$('inSE').value==='1'};
+    payload.reset_ckpt=true;
+    log('应用网络结构：'+av+' · '+t[0]+'通道/'+t[1]+'块 · SE='+(payload.arch.se?'开':'关'),'hl');
+  }
+  try{
+    const r=await RB.config(payload);
+    applyNetStatus(await RB.status());
+    log('✓ 配置已应用：'+r.updated.join(', ')+' · '+Number(r.params||0).toLocaleString()+' 参数','ok');
+  }catch(e){log('配置应用失败：'+e.message,'bad');}
+});
 /* 训练模式切换 */
 (function(){
   const seg=$('segTrainMode');
@@ -1427,7 +1625,10 @@ async function loop(){
   seg.querySelectorAll('button').forEach(b=>b.addEventListener('click',async()=>{
     if(running){log('请先停止训练再切换模式','bad');return;}
     const v=b.dataset.v;
-    if(v!=='builtin'){
+    /* v4.8：resnet 模式允许进入查看/配置面板，服务状态由按钮或开始训练时提示 */
+    if(v==='resnet'){
+      if(!host||!host.ResNetBridge)log('当前页面未接入 ResNet18 服务（桌面版启动服务后可用），参数面板仍可查看。','dim');
+    }else if(v!=='builtin'){
       const RB=host&&host.RapfiBridge;
       let ok=false;try{if(RB)ok=await RB.status();}catch(e){}
       if(!ok){log('未检测到 Rapfi 桥接：请先双击桌面“启动五子棋AI+Rapfi.bat”','bad');return;}
@@ -1437,23 +1638,29 @@ async function loop(){
     const off=(v==='official');
     $('officialParams').style.display=off?'':'none';
     $('officialIters').style.display=off?'':'none';
+    $('resnetTune').style.display=(v==='resnet')?'':'none';
     $('trainModeHint').textContent=tips[v];
+    if(v==='resnet')refreshNetStatus();
     log('训练模式：'+tips[v],'hl');
   }));
-  (function(){const off=trainMode==='official';$('officialParams').style.display=off?'':'none';$('officialIters').style.display=off?'':'none';})();
+  (function(){const off=trainMode==='official';$('officialParams').style.display=off?'':'none';$('officialIters').style.display=off?'':'none';$('resnetTune').style.display=(trainMode==='resnet')?'':'none';})();
 })();
 $('btnStart').addEventListener('click',()=>{
   if(running)return;
-  if(trainMode!=='builtin'){
+  /* v4.8：resnet 只依赖 ResNetBridge，official 依赖 OfficialBridge */
+  if(trainMode!=='builtin'&&trainMode!=='resnet'&&trainMode!=='official'){
     const RB=host&&host.RapfiBridge;
     if(!RB||!RB.isAvailable()){log('Rapfi 桥接未就绪，无法开始 '+trainMode+' 训练','bad');return;}
   }
   running=true;stopFlag=false;
+  /* v4.8：初始扰动 σ 控件真正生效（此前是死控件） */
+  const sig0=Number($('inSigma').value);
+  if(sig0>0)state.sigma=Math.max(0.02,Math.min(0.20,sig0));
   if(trainMode==='official')officialStats={iter:0,total:0,weights:[],initialized:false};
   $('btnStart').disabled=true;$('btnStop').disabled=false;
   $('runBadge').textContent='训练中';$('runInfo').textContent='正在启动…';
   const mname={official:'Rapfi 官方训练器',builtin:'内置自对弈',teacher:'Rapfi 蒸馏',resnet:'ResNet18 蒸馏','rapfi-self':'Rapfi 自对弈','rapfi-vs':'Rapfi vs 内置'}[trainMode];
-  log('启动 v4.7 · '+mname+(trainMode==='official'?'：自对弈采标 → 官方训练 → 导出权重':'：'+($('inMs').value)+'ms / 候选 '+$('inBatch').value+' 局 · 双色配对'),'hl');
+  log('启动 v4.8 · '+mname+(trainMode==='official'?'：自对弈采标 → 官方训练 → 导出权重':'：'+($('inMs').value)+'ms / 候选 '+$('inBatch').value+' 局 · 双色配对'),'hl');
   loop();
 });
 $('btnStop').addEventListener('click',()=>{stopFlag=true;$('runBadge').textContent='停止中';});
@@ -1478,7 +1685,16 @@ $('btnExportData').addEventListener('click',()=>{
 $('btnResnetReset').addEventListener('click',async()=>{
   const RB=host&&host.ResNetBridge;
   if(!RB){log('ResNet18 服务未接入','bad');return;}
-  try{await RB.reset();resnetStats={loss:null,acc:null};render();log('ResNet18 权重已重置','hl');}
+  try{
+    const payload={};
+    if($('inArch').value!=='auto'){
+      const TIERS={tiny:[32,5,16,16,64],small:[64,7,16,16,64],medium:[128,7,32,32,128],large:[192,10,48,48,192],huge:[256,15,48,48,192]};
+      const t=TIERS[$('inArch').value]||TIERS.medium;
+      payload.arch={filters:t[0],blocks:t[1],policy_channels:t[2],value_channels:t[3],value_hidden:t[4],se:$('inSE').value==='1'};
+    }
+    await RB.reset(payload);resnetStats={loss:null,acc:null};netState.history=[];
+    await refreshNetStatus();log('ResNet18 权重已重置'+(payload.arch?'（按所选网络结构）':''),'hl');
+  }
   catch(e){log('ResNet18 重置失败：'+e.message,'bad');}
 });
 $('btnOffExport').addEventListener('click',async()=>{
@@ -4654,10 +4870,19 @@ try {
       }
       throw lastErr || new Error('ResNet18 服务未启动');
     },
-    train: async (samples, epochs, batchSize) => {
+    train: async (samples, epochs, batchSize, extra) => {
+      const body = Object.assign({ samples: samples, epochs: epochs || 2, batch_size: batchSize || 32 }, extra || {});
       const r = await fetch(RESNET_BASE + '/api/train', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ samples: samples, epochs: epochs || 2, batch_size: batchSize || 32 })
+        body: JSON.stringify(body)
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.json();
+    },
+    config: async (payload) => {
+      const r = await fetch(RESNET_BASE + '/api/config', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload || {})
       });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return await r.json();
@@ -4670,8 +4895,11 @@ try {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return await r.json();
     },
-    reset: async () => {
-      const r = await fetch(RESNET_BASE + '/api/reset', { method: 'POST' });
+    reset: async (payload) => {
+      const r = await fetch(RESNET_BASE + '/api/reset', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload || {})
+      });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return await r.json();
     }

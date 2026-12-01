@@ -241,18 +241,44 @@ class State:
         self.lr = 1e-3
         self.history = []
         self.buffer = deque(maxlen=REPLAY_CAP)
+        # ---- v2.1 可调超参（训练器 UI 可实时改，不必重启服务） ----
+        self.cfg = {
+            "base_lr": 1e-3,          # 基础学习率（schedule_lr 会按 warmup/cosine 缩放）
+            "weight_decay": 1e-4,
+            "grad_clip": 5.0,
+            "value_weight": 0.5,      # 价值损失权重 lp + vw*lv
+            "smoothing": 0.02,        # 策略标签平滑
+            "augment": True,          # 8 向对称增强开关
+            "replay": REPLAY_CAP,     # 回放池容量
+            "epochs": 2,              # 每次 /api/train 默认 epoch
+            "batch": 32,              # 每次 /api/train 默认 batch
+            "accum": 1,               # 梯度累积
+        }
         self.load()
 
-    def reset_model(self):
-        self.model = AlphaGomokuNet(self.arch).to(self.device)
-        self.opt = torch.optim.AdamW(self.model.parameters(), lr=self.lr, weight_decay=1e-4)
+    def reset_model(self, arch=None, keep_buffer=False):
+        if arch:
+            merged = dict(self.arch)
+            for k in ("filters", "blocks", "policy_channels", "value_channels", "value_hidden", "se", "board"):
+                if k in arch:
+                    merged[k] = arch[k]
+            merged["filters"] = max(16, min(256, int(merged.get("filters", 64))))
+            merged["blocks"] = max(1, min(15, int(merged.get("blocks", 7))))
+            merged["se"] = bool(merged.get("se", True))
+            self.arch = merged
+            self.model = AlphaGomokuNet(self.arch).to(self.device)
+        else:
+            self.model = AlphaGomokuNet(self.arch).to(self.device)
+        self.opt = torch.optim.AdamW(self.model.parameters(), lr=self.cfg["base_lr"],
+                                     weight_decay=self.cfg["weight_decay"])
         self.scaler = GradScaler() if self.use_amp else None
         self.step = 0
         self.epochs = 0
         self.samples_seen = 0
         self.last_loss = self.last_acc = self.last_top3 = self.last_value_mae = None
         self.history = []
-        self.buffer.clear()
+        if not keep_buffer:
+            self.buffer.clear()
 
     def load(self):
         if not os.path.isfile(CKPT):
@@ -280,6 +306,11 @@ class State:
             self.epochs = int(ck.get("epochs", 0))
             self.samples_seen = int(ck.get("samples_seen", 0))
             self.history = ck.get("history", [])[-80:]
+            saved_cfg = ck.get("cfg")
+            if isinstance(saved_cfg, dict):
+                for k, v in saved_cfg.items():
+                    if k in self.cfg:
+                        self.cfg[k] = v
             self.last_loss = self.history[-1]["loss"] if self.history else None
             self.last_acc = self.history[-1].get("acc") if self.history else None
             self.last_top3 = self.history[-1].get("top3") if self.history else None
@@ -298,6 +329,7 @@ class State:
             "epochs": self.epochs,
             "samples_seen": self.samples_seen,
             "history": self.history[-80:],
+            "cfg": dict(self.cfg),
         }, tmp)
         os.replace(tmp, CKPT)
 
@@ -424,7 +456,7 @@ class Handler(BaseHTTPRequestHandler):
                     "last_loss": ST.last_loss, "last_acc": ST.last_acc,
                     "last_top3": ST.last_top3, "last_value_mae": ST.last_value_mae,
                     "buffer_size": len(ST.buffer), "lr": ST.lr,
-                    "history": ST.history[-20:]
+                    "cfg": dict(ST.cfg), "history": ST.history[-40:]
                 })
         return self._write({"ok": False, "error": "not found"}, 404)
 
@@ -440,13 +472,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.infer(body)
         if self.path.startswith("/api/reset"):
             with ST.lock:
-                ST.reset_model()
-                try:
-                    if os.path.isfile(CKPT):
-                        os.remove(CKPT)
-                except Exception:
-                    pass
+                arch = body.get("arch") if isinstance(body.get("arch"), dict) else None
+                keep_buffer = bool(body.get("keep_buffer", False))
+                ST.reset_model(arch=arch, keep_buffer=keep_buffer)
+                if not arch:
+                    try:
+                        if os.path.isfile(CKPT):
+                            os.remove(CKPT)
+                    except Exception:
+                        pass
             return self._write({"ok": True, "reset": True, "arch": dict(ST.arch)})
+        if self.path.startswith("/api/config"):
+            return self.configure(body)
         if self.path.startswith("/api/quit"):
             self._write({"ok": True, "bye": True})
             def bye():
@@ -456,14 +493,80 @@ class Handler(BaseHTTPRequestHandler):
             return
         return self._write({"ok": False, "error": "not found"}, 404)
 
+    def configure(self, body):
+        """v2.1：运行时调整超参与网络结构，无需重启服务。
+        - cfg：base_lr/weight_decay/grad_clip/value_weight/smoothing/augment/replay/epochs/batch/accum
+        - arch：filters/blocks/policy_channels/value_channels/value_hidden/se（改变结构会重建模型并清空权重，可用 reset_ckpt 决定是否删盘上权重）
+        """
+        notes = []
+        with ST.lock:
+            cfg = body.get("cfg")
+            if isinstance(cfg, dict):
+                for k in list(ST.cfg.keys()):
+                    if k not in cfg:
+                        continue
+                    v = cfg[k]
+                    try:
+                        if k in ("base_lr", "weight_decay", "value_weight", "smoothing"):
+                            v = float(v)
+                        elif k in ("grad_clip", "replay", "epochs", "batch", "accum"):
+                            v = int(v)
+                        elif k == "augment":
+                            v = bool(v)
+                    except Exception:
+                        continue
+                    if k == "base_lr":
+                        ST.cfg[k] = max(1e-5, min(1e-2, v))
+                    elif k == "weight_decay":
+                        ST.cfg[k] = max(0.0, min(1e-2, v))
+                    elif k == "grad_clip":
+                        ST.cfg[k] = max(0.5, min(20.0, v))
+                    elif k == "value_weight":
+                        ST.cfg[k] = max(0.0, min(2.0, v))
+                    elif k == "smoothing":
+                        ST.cfg[k] = max(0.0, min(0.2, v))
+                    elif k == "replay":
+                        cap = max(200, min(60000, v))
+                        ST.cfg[k] = cap
+                        ST.buffer = deque(list(ST.buffer)[-cap:], maxlen=cap)
+                    elif k == "epochs":
+                        ST.cfg[k] = max(1, min(20, v))
+                    elif k == "batch":
+                        ST.cfg[k] = max(4, min(128, v))
+                    elif k == "accum":
+                        ST.cfg[k] = max(1, min(8, v))
+                    elif k == "augment":
+                        ST.cfg[k] = v
+                    notes.append(k)
+            arch = body.get("arch")
+            if isinstance(arch, dict):
+                before = dict(ST.arch)
+                ST.reset_model(arch=arch, keep_buffer=True)
+                changed = any(ST.arch.get(k) != before.get(k)
+                              for k in ("filters", "blocks", "policy_channels",
+                                        "value_channels", "value_hidden", "se"))
+                if changed and bool(body.get("reset_ckpt", True)):
+                    try:
+                        if os.path.isfile(CKPT):
+                            os.remove(CKPT)
+                    except Exception:
+                        pass
+                notes.append("arch" if changed else "arch(same)")
+            # 让优化器立即用上新学习率/衰减
+            for g in ST.opt.param_groups:
+                g["weight_decay"] = ST.cfg["weight_decay"]
+            ST.save()
+        return self._write({"ok": True, "updated": notes, "cfg": dict(ST.cfg),
+                            "arch": dict(ST.arch), "params": ST.model.count_parameters()})
+
     def train(self, body):
         fresh = prepare(body.get("samples"))
         if len(fresh) < 8:
             return self._write({"ok": False, "error": "need >=8 labeled samples"}, 400)
-        epochs = max(1, min(20, int(body.get("epochs", 2) or 2)))
-        batch = max(4, min(128, int(body.get("batch_size", 32) or 32)))
-        base_lr = max(1e-5, min(1e-2, float(body.get("lr", 1e-3) or 1e-3)))
-        accum = max(1, min(8, int(body.get("accum", 1) or 1)))
+        epochs = max(1, min(20, int(body.get("epochs", ST.cfg["epochs"]) or ST.cfg["epochs"])))
+        batch = max(4, min(128, int(body.get("batch_size", ST.cfg["batch"]) or ST.cfg["batch"])))
+        base_lr = max(1e-5, min(1e-2, float(body.get("lr", ST.cfg["base_lr"]) or ST.cfg["base_lr"])))
+        accum = max(1, min(8, int(body.get("accum", ST.cfg["accum"]) or ST.cfg["accum"])))
 
         with ST.lock:
             ST.buffer.extend(fresh)
@@ -493,8 +596,10 @@ class Handler(BaseHTTPRequestHandler):
                 for i in range(0, len(perm), batch):
                     sel = [train_items[j] for j in perm[i:i + batch]]
                     states, moves, values = [], [], []
+                    do_aug = bool(ST.cfg.get("augment", True))
                     for k, item in enumerate(sel):
-                        s, mv = transform_sample(item[0], item[1], (aug_cursor + k) & 7)
+                        ak = ((aug_cursor + k) & 7) if do_aug else 0
+                        s, mv = transform_sample(item[0], item[1], ak)
                         states.append(s)
                         moves.append(mv)
                         values.append(item[2])
@@ -510,25 +615,27 @@ class Handler(BaseHTTPRequestHandler):
                         if a >= b:
                             break
                         xs, ms, vs = xb[a:b], mb[a:b], vb[a:b]
+                        vw = ST.cfg.get("value_weight", 0.5)
+                        sm = ST.cfg.get("smoothing", 0.02)
                         if ST.use_amp:
                             with autocast("cuda"):
                                 pol, val = ST.model(xs)
-                                lp = masked_ce(pol, ms, xs)
+                                lp = masked_ce(pol, ms, xs, smoothing=sm)
                                 lv = F.mse_loss(val, vs)
-                                loss = (lp + 0.5 * lv) / accum
+                                loss = (lp + vw * lv) / accum
                             ST.scaler.scale(loss).backward()
                         else:
                             pol, val = ST.model(xs)
-                            lp = masked_ce(pol, ms, xs)
+                            lp = masked_ce(pol, ms, xs, smoothing=sm)
                             lv = F.mse_loss(val, vs)
-                            loss = (lp + 0.5 * lv) / accum
+                            loss = (lp + vw * lv) / accum
                             loss.backward()
-                        loss_sum += float((lp + 0.5 * lv).item()) * (b - a)
+                        loss_sum += float((lp + vw * lv).item()) * (b - a)
                         seen += (b - a)
 
                     if ST.use_amp:
                         ST.scaler.unscale_(ST.opt)
-                    torch.nn.utils.clip_grad_norm_(ST.model.parameters(), 5.0)
+                    torch.nn.utils.clip_grad_norm_(ST.model.parameters(), ST.cfg.get("grad_clip", 5.0))
                     if ST.use_amp:
                         ST.scaler.step(ST.opt)
                         ST.scaler.update()
@@ -568,6 +675,7 @@ class Handler(BaseHTTPRequestHandler):
                 "value_mae": round(value_mae, 4),
                 "lr": round(lr, 6),
                 "n": len(fresh), "step": ST.step,
+                "params": ST.model.count_parameters(),
             }
             ST.epochs += epochs
             ST.samples_seen += len(fresh)
