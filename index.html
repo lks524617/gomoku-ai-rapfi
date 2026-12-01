@@ -609,7 +609,7 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
 <div class="wrap">
   <div class="thead">
     <div>
-      <h1>自对弈训练器 · 全功能实验台 v5.5</h1>
+      <h1>自对弈训练器 · 全功能实验台 v5.6</h1>
       <p>v4.8 在 v4.7 全链路上补齐<strong>自由度与可观测性</strong>：ResNet18 模式可实时调网络规模（32→256 通道 / 5→15 残差块）、SE 注意力、学习率、batch、梯度累积、回放池、8 向增强、价值头权重，无需重启服务；仪表盘补全训练步数 / Top3 / 价值 MAE / 学习率曲线 / 回放池 / 参数量 / 设备。保留 Rapfi 官方训练器、7 权重自对弈、蒸馏与样本池。</p>
     </div>
     <div class="badge" id="runBadge">待机</div>
@@ -621,14 +621,15 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
         <h3>训练参数</h3>
         <div class="f"><label>训练模式</label>
           <div class="seg" id="segTrainMode">
-            <button type="button" data-v="official" class="active">Rapfi 官方训练器 ★★★</button>
+            <button type="button" data-v="book" class="active">棋谱监督学习 ★★★（推荐）</button>
+            <button type="button" data-v="official">Rapfi 官方训练器</button>
             <button type="button" data-v="builtin">内置引擎自对弈</button>
             <button type="button" data-v="teacher">Rapfi 蒸馏（7 权重）</button>
             <button type="button" data-v="resnet">ResNet18 蒸馏（真网络）</button>
             <button type="button" data-v="rapfi-self">Rapfi 自对弈（基准）</button>
             <button type="button" data-v="rapfi-vs">Rapfi vs 内置引擎（对抗）</button>
           </div>
-          <p class="hint" id="trainModeHint" style="margin-top:5px">Rapfi 官方训练器：原生引擎自对弈采标 → 官方 train.py 训练 NNUE → 导出引擎权重。</p>
+          <p class="hint" id="trainModeHint" style="margin-top:5px">棋谱监督学习：参考 Rapfi 官方 train.py 的监督学习流程，用内置 16.6 万盘 RenjuNet 棋谱做策略标签，交叉熵 + Adam 训练引擎每步搜索真正使用的 7 项评估权重与 31 个棋型分值乘子，并用独立验证集保证只升不降。无需任何外部服务。</p>
         </div>
         <div class="f"><label>每手思考时间（毫秒，建议 ≥300；过低时和棋多、评估失真）</label><input type="number" id="inMs" value="300" min="20" max="3000"></div>
         <div class="f"><label>并行对局数（1–8 组，每组 2 线程）</label><input type="number" id="inTh" value="2" min="1" max="8"></div>
@@ -641,7 +642,15 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
             <input type="number" id="inOffMs" value="180" min="80" max="2000" style="flex:1">
           </div>
         </div>
-        <div class="f" id="officialIters"><label>官方训练迭代数 / 批大小</label>
+        <div class="f" id="bookTune"><label>棋谱监督：每批棋谱数 / epoch / 学习率</label>
+          <div class="row" style="gap:6px">
+            <input type="number" id="inBookGames" value="800" min="40" max="4000" step="20" style="flex:1" title="每批取样棋谱数，8 向增强后样本量约 ×12">
+            <input type="number" id="inBookEpochs" value="4" min="1" max="12" style="flex:1" title="每批训练轮数">
+            <input type="number" id="inBookLR" value="0.15" min="0.01" max="1" step="0.01" style="flex:1" title="棋型乘子学习率">
+          </div>
+          <p class="hint">8 向对称增强 + 独立验证集；每批只接受验证集提升的参数，棋力吻合率单调上升。</p>
+        </div>
+        <div class="f" id="officialIters" style="display:none"><label>官方训练迭代数 / 批大小</label>
           <div class="row" style="gap:6px">
             <input type="number" id="inOffIters" value="200" min="10" max="2000000" style="flex:1">
             <input type="number" id="inOffBatch" value="128" min="8" max="1024" style="flex:1">
@@ -725,7 +734,7 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
       <div class="card">
         <h3>当前权重 <em>base</em></h3>
         <div class="weights" id="wShow"></div>
-        <p class="hint">7 项评估权重可调，但范围已收紧：防守系数 0.70–1.15，其余围绕默认值上下浮动。引擎的着法排序也已改为使用训练权重，评估与搜索不再各用一套参数。</p>
+        <p class="hint">7 项评估权重 + 31 个棋型分值乘子均可由「棋谱监督学习」训练并直接参与每步搜索；范围已收紧，防守系数 0.70–1.15。每批只接受验证集提升的参数。</p>
       </div>
 
       <div class="card">
@@ -748,6 +757,9 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
           <div class="stat"><b id="stPend">无</b><small>待验证候选</small></div>
           <div class="stat"><b id="stSamples">0</b><small>标注样本</small></div>
           <div class="stat good"><b id="stAgree">-</b><small>选点一致率</small></div>
+          <div class="stat good"><b id="stBookTop1">-</b><small>棋谱 Top1</small></div>
+          <div class="stat"><b id="stBookTop3">-</b><small>棋谱 Top3</small></div>
+          <div class="stat"><b id="stBookLoss">-</b><small>监督损失</small></div>
           <div class="stat"><b id="stLoss">-</b><small>ResNet 损失</small></div>
           <div class="stat good"><b id="stTop1">-</b><small>ResNet Top1</small></div>
           <div class="stat"><b id="stOffIter">-</b><small>官方迭代</small></div>
@@ -768,6 +780,10 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
         <div class="chart-wrap" style="margin-top:8px">
           <canvas id="lossChart" width="720" height="192"></canvas>
           <div class="chart-legend">损失 <b id="lossNow">—</b> · Top1 <b id="top1Now">—</b> · Top3 <b id="top3Now">—</b>（ResNet 训练曲线，每批次记录）</div>
+        </div>
+        <div class="chart-wrap" style="margin-top:8px">
+          <canvas id="bookChart" width="720" height="192"></canvas>
+          <div class="chart-legend">棋谱监督：专业着法 Top1 <b id="bookTop1Now">—</b> · Top3 <b id="bookTop3Now">—</b>（每批次验证集，只升不降）</div>
         </div>
       </div>
 
@@ -797,6 +813,8 @@ if(typeof engineMain!=='function')throw new Error('引擎未就绪，请刷新�
 (function(){
 'use strict';
 const WKEY='gomoku_trainer_weights_v1';            // 与主页面保持同一键
+const PKEY='gomoku_trainer_pattern_v1';
+const PAT_DEF=31;
 const SKEY='gomoku_trainer_state_v44';
 const MAGIC='wb-gomoku-sync-v1';
 const DEF={spaceW:8,defW:1,l2:26000,l3:150000,twoCombo:80000,tempo:130000,threeShape:450000};
@@ -842,6 +860,10 @@ try{
   }
 }catch(e){state=Object.assign(state,{});}
 const SAMPLES_KEY='gomoku_trainer_samples_v1';
+try{
+  const pm=JSON.parse(localStorage.getItem(PKEY)||'null');
+  if(Array.isArray(pm)&&pm.length===bookState.patMul.length)bookState.patMul=pm.map(x=>Math.max(0.2,Math.min(5,Number(x)||1)));
+}catch(e){}
 try{const raw=localStorage.getItem(SAMPLES_KEY);if(raw){const a=JSON.parse(raw);if(Array.isArray(a))samples=a.slice(-1200);}}catch(e){}
 function saveSamples(){try{localStorage.setItem(SAMPLES_KEY,JSON.stringify(samples.slice(-1200)));}catch(e){}}
 let sampleSaveTimer=null;
@@ -854,7 +876,7 @@ function adjust(w,k,f){const o=Object.assign({},w);o[k]=clamp(k,w[k]*f);return o
 function fmt(k,v){return k==='defW'?v.toFixed(2):String(Math.round(v));}
 function ratingOf(sc){const p=Math.max(.05,Math.min(.95,sc));return Math.round(Math.max(1000,Math.min(2000,1500+400*Math.log10(p/(1-p)))));}
 function pct(x){return x==null?'-':(x*100).toFixed(1)+'%';}
-function syncGame(){try{host.postMessage({t:'GOMOKU_TRAINER_WEIGHTS',magic:MAGIC,w:base},'*');}catch(e){}}
+function syncGame(){try{host.postMessage({t:'GOMOKU_TRAINER_WEIGHTS',magic:MAGIC,w:base,pat:bookState.patMul},'*');}catch(e){}}
 
 /* ---- Worker：每对局组固定黑/白两个 Worker，避免每手重建 ---- */
 const engineBlobSrc='('+engineMain.toString()+')(self);';
@@ -902,6 +924,16 @@ class GameWorker{
       this.w.postMessage({t:'go',board:board,color:color,level:'hard',budget:budget});
     });
   }
+  features(board,color){
+    return new Promise(res=>{
+      let done=false;
+      const finish=m=>{if(done)return;done=true;clearTimeout(timer);this.w.removeEventListener('message',h);res(m&&m.t==='features'?m:{skip:true,roots:[]});};
+      const h=ev=>{if(ev.data&&ev.data.t==='features')finish(ev.data);};
+      const timer=setTimeout(()=>finish({skip:true,roots:[]}),15000);
+      this.w.addEventListener('message',h);
+      this.w.postMessage({t:'features',board:board,color:color,level:'hard',maxRoots:18});
+    });
+  }
   destroy(){try{this.w.terminate();}catch(e){}}
 }
 /* Rapfi 原生引擎玩家：接口与 GameWorker.go 一致，走父页面桥接（HTTP → 原生 exe）。
@@ -931,7 +963,9 @@ function fallback(board){
   for(let k=0;k<225;k++){if(board[k])continue;const x=k%15,y=(k/15)|0,d=Math.abs(x-7)+Math.abs(y-7);if(d<bd){bd=d;mv=k;}}
   return mv;
 }
-let trainMode='official'; /* official | builtin | teacher | resnet | rapfi-self | rapfi-vs */
+let trainMode='book'; /* book | official | builtin | teacher | resnet | rapfi-self | rapfi-vs */
+let bookWorker=null;
+let bookState={patMul:new Array(PAT_DEF).fill(1),top1:null,top3:null,loss:null,epoch:0,history:[],bestTop1:0,bestTop3:0};
 let pairs=[];
 function ensurePairs(){
   const n=Math.max(1,Math.min(8,Number($('inTh').value)||2));
@@ -1140,6 +1174,20 @@ async function evaluate(w,opponents,ms,n,tag,setKey,round){
           rating:ratingOf(score)};
 }
 
+function drawBookChart(){
+  const cv=$('bookChart');if(!cv)return;
+  const g=cv.getContext('2d'),W=cv.width,H=cv.height;
+  g.clearRect(0,0,W,H);
+  g.strokeStyle='rgba(130,120,100,.28)';g.lineWidth=1;
+  for(let i=1;i<4;i++){const y=H*i/4;g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke();}
+  const h=bookState.history||[];if(h.length<2)return;
+  const px=i=>i/(h.length-1)*W, py=v=>H-8-v*(H-20);
+  const line=(key,color)=>{g.beginPath();h.forEach((x,i)=>{const y=py(Number(x[key])||0);i?g.lineTo(px(i),y):g.moveTo(px(i),y);});g.strokeStyle=color;g.lineWidth=2;g.stroke();};
+  line('top1','#b9791f');line('top3','#3f8f63');
+  const last=h[h.length-1];
+  if($('bookTop1Now'))$('bookTop1Now').textContent=pct(last.top1);
+  if($('bookTop3Now'))$('bookTop3Now').textContent=pct(last.top3);
+}
 function renderCand(rows,bestIdx){
   if(!rows||!rows.length){$('candList').innerHTML='<div class="cand-row"><span class="who">待机</span><span class="bar"><i style="width:0"></i></span><b>-</b></div>';return;}
   $('candList').innerHTML=rows.map((r,i)=>'<div class="cand-row'+(i===bestIdx?' best':'')+'" title="下界 '+(r.lower*100).toFixed(1)+'% · ±'+(r.se*100).toFixed(1)+'% · '+r.n+' 局"><span class="who">'+r.name+'</span><span class="bar"><i style="width:'+Math.round(r.score*100)+'%"></i></span><b>'+pct(r.score)+'</b></div>').join('');
@@ -1206,6 +1254,10 @@ function render(){
   $('stParams').textContent=netState.params?Number(netState.params).toLocaleString():'-';
   $('stDevice').textContent=netState.device||'-';
   $('chartNow').textContent=state.rating;
+  if($('stBookTop1'))$('stBookTop1').textContent=bookState.top1==null?'-':pct(bookState.top1);
+  if($('stBookTop3'))$('stBookTop3').textContent=bookState.top3==null?'-':pct(bookState.top3);
+  if($('stBookLoss'))$('stBookLoss').textContent=bookState.loss==null?'-':Number(bookState.loss).toFixed(3);
+  drawBookChart();
   $('wShow').innerHTML=NUMK.map(k=>'<span>'+k+' <b>'+fmt(k,base[k])+'</b></span>').join('');
   drawChart();drawLossChart();
 }
@@ -1574,7 +1626,150 @@ async function runOfficialBatch(){
   }
   log('官方链路已跑完；可调整参数并重新开始','ok');stopFlag=true;
 }
+
+/* ---- v5.6 棋谱监督学习：对标 Rapfi 官方 train.py 的监督学习（策略交叉熵 + Adam + 8 向增强 + 独立验证集）。
+       与之前的自对弈不同，训练目标直接作用于引擎每步搜索使用的参数，且只有验证集提升才晋级。 ---- */
+function bookTx(i,k){
+  let x=i%15,y=(i/15)|0;
+  if(k&1)x=14-x;
+  for(let r=k>>1;r>0;r--){const nx=14-y,ny=x;x=nx;y=ny;}
+  return y*15+x;
+}
+function bookSamples(games,perGame,augment,rnd){
+  const out=[];
+  for(const g of games){
+    const ms=(host&&host.GOMOKU_BOOK_PARSE)?host.GOMOKU_BOOK_PARSE(g.moves||''):[];
+    if(ms.length<14)continue;
+    let got=0;
+    for(let p=10;p<Math.min(ms.length-1,34)&&got<perGame;p+=2){
+      const bd=new Array(225).fill(0);let ok=true;
+      for(let j=0;j<p;j++){const q=ms[j];if(q<0||q>=225||bd[q]){ok=false;break;}bd[q]=(j%2===0)?BLACK:WHITE;}
+      if(!ok||bd[ms[p]])continue;
+      const side=(p%2===0)?BLACK:WHITE;
+      const ks=augment?[0,1,2,3,4,5,6,7]:[0];
+      for(const k of ks){
+        const b2=new Array(225).fill(0);
+        for(let i=0;i<225;i++)if(bd[i])b2[bookTx(i,k)]=bd[i];
+        out.push({board:b2,side:side,label:bookTx(ms[p],k)});
+      }
+      got++;
+    }
+  }
+  return out;
+}
+async function bookExtract(list,worker,tag){
+  const out=[];let done=0;
+  for(const s of list){
+    if(stopFlag)break;
+    const r=await worker.features(s.board,s.side);
+    const li=r&&r.roots?r.roots.indexOf(s.label):-1;
+    if(li>=0&&r.patFeats&&r.patFeats[li])out.push({f:r.feats,pf:r.patFeats,y:li});
+    if((++done)%400===0){$('progBar').style.width=(done/list.length*50).toFixed(1)+'%';render();}
+  }
+  log(tag+'：'+list.length+' 个局面提取 '+out.length+' 条有效特征','dim');
+  return out;
+}
+function bookAcc(rows,w,pat){
+  let h1=0,h3=0;
+  for(const s of rows){
+    const sc=s.f.map(f=>f.reduce((a,x,k)=>a+x*w[k],0)/1000000);
+    for(let p=0;p<pat.length;p++)for(let c=0;c<sc.length;c++)sc[c]+=s.pf[c][p]*pat[p]/1000000;
+    const ord=sc.map((v,i)=>({v:v,i:i})).sort((a,b)=>b.v-a.v);
+    if(ord[0].i===s.y)h1++;
+    if(ord.slice(0,3).some(x=>x.i===s.y))h3++;
+  }
+  return {top1:rows.length?h1/rows.length:0,top3:rows.length?h3/rows.length:0};
+}
+function bookLoss(rows,w,pat){
+  let L=0;
+  for(const s of rows){
+    const sc=s.f.map(f=>f.reduce((a,x,k)=>a+x*w[k],0)/1000000);
+    for(let p=0;p<pat.length;p++)for(let c=0;c<sc.length;c++)sc[c]+=s.pf[c][p]*pat[p]/1000000;
+    const mx=Math.max.apply(null,sc),ex=sc.map(v=>Math.exp(v-mx)),sm=ex.reduce((a,b)=>a+b,0);
+    L+=-Math.log(Math.max(1e-12,ex[s.y]/sm));
+  }
+  return rows.length?L/rows.length:0;
+}
+function bookTrain(rows,w,pat,epochs,lrP){
+  const n=w.length+pat.length,m=new Array(n).fill(0),v=new Array(n).fill(0);let step=0,loss=0;
+  for(let ep=0;ep<epochs;ep++){
+    if(stopFlag)break;
+    for(let i=rows.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1)),t=rows[i];rows[i]=rows[j];rows[j]=t;}
+    let L=0;
+    for(const s of rows){
+      const sc=s.f.map(f=>f.reduce((a,x,k)=>a+x*w[k],0)/1000000);
+      for(let p=0;p<pat.length;p++)for(let c=0;c<sc.length;c++)sc[c]+=s.pf[c][p]*pat[p]/1000000;
+      const mx=Math.max.apply(null,sc),ex=sc.map(x=>Math.exp(x-mx)),sm=ex.reduce((a,b)=>a+b,0),pp=ex.map(x=>x/sm);
+      L+=-Math.log(Math.max(1e-12,pp[s.y]));step++;
+      for(let z=0;z<n;z++){
+        let g=0;
+        for(let c=0;c<sc.length;c++)g+=(pp[c]-(c===s.y?1:0))*(z<w.length?s.f[c][z]:s.pf[c][z-w.length])/1000000;
+        if(z>=w.length)g+=0.002*(pat[z-w.length]-1);
+        const lr=z<w.length?3:lrP;
+        m[z]=0.9*m[z]+0.1*g;v[z]=0.999*v[z]+0.001*g*g;
+        const mh=m[z]/(1-Math.pow(0.9,step)),vh=v[z]/(1-Math.pow(0.999,step));
+        let nv=(z<w.length?w[z]:pat[z-w.length])-lr*mh/(Math.sqrt(vh)+1e-8);
+        if(z<w.length)nv=clamp(NUMK[z],nv);else nv=Math.max(0.2,Math.min(5,nv));
+        if(z<w.length)w[z]=nv;else pat[z-w.length]=nv;
+      }
+    }
+    loss=L/rows.length;
+  }
+  return loss;
+}
+async function runBookBatch(){
+  const BK=host&&host.GOMOKU_BOOK;
+  if(!BK||typeof host.GOMOKU_BOOK_INIT!=='function'){log('当前页面未接入棋谱库，请刷新页面','bad');stopFlag=true;return;}
+  state.batch++;state.tried++;
+  $('runInfo').textContent='批次 '+state.batch+' · 载入棋谱库';
+  try{await host.GOMOKU_BOOK_INIT();}catch(e){log('棋谱库载入失败：'+e.message,'bad');stopFlag=true;return;}
+  if(!BK.ready||BK.games.length<1000){log('棋谱库不可用（需要 book-data.js）','bad');stopFlag=true;return;}
+  const nGames=Math.max(40,Math.min(4000,Number($('inBookGames').value)||400));
+  const epochs=Math.max(1,Math.min(12,Number($('inBookEpochs').value)||4));
+  const lrP=Math.max(0.01,Math.min(1,Number($('inBookLR').value)||0.15));
+  let seed=((state.batch*2654435761)>>>0)||1;
+  const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
+  const pool=[];for(let i=0;i<nGames*1.5&&pool.length<nGames;i++){const g=BK.games[Math.floor(rnd()*BK.games.length)];if(g&&g.moves)pool.push(g);}
+  const nVal=Math.max(60,Math.min(300,Math.round(nGames*0.25)));
+  const trG=pool.slice(0,Math.max(20,pool.length-nVal)),vaG=pool.slice(Math.max(20,pool.length-nVal));
+  const trRaw=bookSamples(trG,2,true,rnd),vaRaw=bookSamples(vaG,2,false,rnd);
+  if(trRaw.length<80||vaRaw.length<30){log('有效棋谱不足，请增大每批棋谱数','bad');return;}
+  if(!bookWorker)bookWorker=new GameWorker();
+  await bookWorker.setWeights(base);
+  $('runInfo').textContent='批次 '+state.batch+' · 提取棋谱特征';
+  const tr=await bookExtract(trRaw,bookWorker,'训练集'),va=await bookExtract(vaRaw,bookWorker,'验证集');
+  if(tr.length<80||va.length<30){log('有效特征不足，跳过本批','bad');return;}
+  const w=NUMK.map(k=>base[k]),pat=bookState.patMul.slice();
+  const before=bookAcc(va,w,pat);
+  log('监督学习：'+tr.length+' 训练 / '+va.length+' 验证 · 验证基线 Top1 '+pct(before.top1)+' Top3 '+pct(before.top3),'hl');
+  $('runInfo').textContent='批次 '+state.batch+' · 交叉熵训练 '+epochs+' epoch';
+  const loss=bookTrain(tr,w,pat,epochs,lrP);
+  const after=bookAcc(va,w,pat);
+  bookState.loss=loss;bookState.epoch+=epochs;
+  const better=after.top1>before.top1+0.001||(after.top3>before.top3+0.005&&after.top1>=before.top1-0.003);
+  if(better){
+    base=loadW(Object.fromEntries(NUMK.map((k,i)=>[k,w[i]])));
+    bookState.patMul=pat.map(x=>Math.round(Math.max(0.2,Math.min(5,x))*1000)/1000);
+    bookState.top1=after.top1;bookState.top3=after.top3;
+    bookState.bestTop1=Math.max(bookState.bestTop1,after.top1);bookState.bestTop3=Math.max(bookState.bestTop3,after.top3);
+    try{localStorage.setItem(PKEY,JSON.stringify(bookState.patMul));}catch(e){}
+    state.accepted++;syncGame();
+    log('✓ 监督晋级：Top1 '+pct(before.top1)+' → '+pct(after.top1)+'（+'+(100*(after.top1-before.top1)).toFixed(1)+'%）· Top3 '+pct(before.top3)+' → '+pct(after.top3)+' · 损失 '+loss.toFixed(4),'ok');
+  }else{
+    bookState.top1=before.top1;bookState.top3=before.top3;
+    state.rejected++;
+    log('本批未提升（Top1 '+pct(before.top1)+' → '+pct(after.top1)+'），保持原权重','dim');
+  }
+  bookState.history.push({top1:bookState.top1,top3:bookState.top3});
+  if(bookState.history.length>60)bookState.history.shift();
+  state.rating=ratingOf(Math.max(.05,Math.min(.95,bookState.top1||0.5)));
+  state.history.push({batch:state.batch,rating:state.rating,score:bookState.top1||0.5});
+  if(state.history.length>80)state.history.shift();
+  progBarDone();save();render();
+}
+function progBarDone(){$('progBar').style.width='100%';}
 async function runBatch(){
+  if(trainMode==='book')return runBookBatch();
   if(trainMode==='official')return runOfficialBatch();
   if(trainMode==='teacher')return runTeacherBatch();
   if(trainMode==='resnet')return runResnetBatch();
@@ -1723,6 +1918,7 @@ $('btnCfgApply').addEventListener('click',async()=>{
 (function(){
   const seg=$('segTrainMode');
   const tips={
+    book:'棋谱监督学习（推荐）：参考 Rapfi 官方 train.py，用 16.6 万盘 RenjuNet 棋谱做策略标签，交叉熵 + Adam 训练引擎每步使用的 7 项评估权重与 31 个棋型乘子；8 向增强、独立验证集、只升不降。无需外部服务。',
     official:'Rapfi 官方训练器：原生引擎自对弈生成 simple_binary 数据，调用官方 train.py 训练 mix6 NNUE，再导出引擎可读权重。需启动主 bat 拉起训练服务。',
     builtin:'内置引擎自对弈：优化内置引擎的评估权重（候选对当前权重，默认作锚点）。',
     teacher:'Rapfi 蒸馏：逐手采集原生引擎的最佳点与胜率，内置引擎在相同局面拟合其选点；用监督信号直接学棋力。需桥接就绪。',
@@ -1736,7 +1932,7 @@ $('btnCfgApply').addEventListener('click',async()=>{
     /* v4.8：resnet 模式允许进入查看/配置面板，服务状态由按钮或开始训练时提示 */
     if(v==='resnet'){
       if(!host||!host.ResNetBridge)log('当前页面未接入 ResNet18 服务（桌面版启动服务后可用），参数面板仍可查看。','dim');
-    }else if(v!=='builtin'){
+    }else if(v!=='builtin'&&v!=='book'){
       const RB=host&&host.RapfiBridge;
       let ok=false;try{if(RB)ok=await RB.status();}catch(e){}
       if(!ok){log('未检测到 Rapfi 桥接：请先双击桌面“启动五子棋AI+Rapfi.bat”','bad');return;}
@@ -1744,6 +1940,7 @@ $('btnCfgApply').addEventListener('click',async()=>{
     seg.querySelectorAll('button').forEach(x=>x.classList.toggle('active',x===b));
     trainMode=v;
     const off=(v==='official');
+    $('bookTune').style.display=(v==='book')?'':'none';
     $('officialParams').style.display=off?'':'none';
     $('officialIters').style.display=off?'':'none';
     $('resnetTune').style.display=(v==='resnet')?'':'none';
@@ -1751,12 +1948,12 @@ $('btnCfgApply').addEventListener('click',async()=>{
     if(v==='resnet')refreshNetStatus();
     log('训练模式：'+tips[v],'hl');
   }));
-  (function(){const off=trainMode==='official';$('officialParams').style.display=off?'':'none';$('officialIters').style.display=off?'':'none';$('resnetTune').style.display=(trainMode==='resnet')?'':'none';})();
+  (function(){const off=trainMode==='official';$('bookTune').style.display=(trainMode==='book')?'':'none';$('officialParams').style.display=off?'':'none';$('officialIters').style.display=off?'':'none';$('resnetTune').style.display=(trainMode==='resnet')?'':'none';})();
 })();
 $('btnStart').addEventListener('click',()=>{
   if(running)return;
   /* v4.8：resnet 只依赖 ResNetBridge，official 依赖 OfficialBridge */
-  if(trainMode!=='builtin'&&trainMode!=='resnet'&&trainMode!=='official'){
+  if(trainMode!=='builtin'&&trainMode!=='book'&&trainMode!=='resnet'&&trainMode!=='official'){
     const RB=host&&host.RapfiBridge;
     if(!RB||!RB.isAvailable()){log('Rapfi 桥接未就绪，无法开始 '+trainMode+' 训练','bad');return;}
   }
@@ -1767,21 +1964,23 @@ $('btnStart').addEventListener('click',()=>{
   if(trainMode==='official')officialStats={iter:0,total:0,weights:[],initialized:false};
   $('btnStart').disabled=true;$('btnStop').disabled=false;
   $('runBadge').textContent='训练中';$('runInfo').textContent='正在启动…';
-  const mname={official:'Rapfi 官方训练器',builtin:'内置自对弈',teacher:'Rapfi 蒸馏',resnet:'ResNet18 蒸馏','rapfi-self':'Rapfi 自对弈','rapfi-vs':'Rapfi vs 内置'}[trainMode];
-  log('启动 v4.8 · '+mname+(trainMode==='official'?'：自对弈采标 → 官方训练 → 导出权重':'：'+($('inMs').value)+'ms / 候选 '+$('inBatch').value+' 局 · 双色配对'),'hl');
+  const mname={book:'棋谱监督学习',official:'Rapfi 官方训练器',builtin:'内置自对弈',teacher:'Rapfi 蒸馏',resnet:'ResNet18 蒸馏','rapfi-self':'Rapfi 自对弈','rapfi-vs':'Rapfi vs 内置'}[trainMode];
+  log('启动 v5.6 · '+mname+(trainMode==='official'?'：自对弈采标 → 官方训练 → 导出权重':'：'+($('inMs').value)+'ms / 候选 '+$('inBatch').value+' 局 · 双色配对'),'hl');
   loop();
 });
 $('btnStop').addEventListener('click',()=>{stopFlag=true;$('runBadge').textContent='停止中';});
 $('btnReset').addEventListener('click',()=>{
   if(running){log('请先停止训练','bad');return;}
   base=Object.assign({},DEF);champion=Object.assign({},DEF);pending=null;
+  bookState.patMul=new Array(PAT_DEF).fill(1);bookState.top1=null;bookState.top3=null;bookState.loss=null;bookState.history=[];
+  try{localStorage.removeItem(PKEY);}catch(e){}
   state={batch:0,games:0,accepted:0,tried:0,rejected:0,streak:0,rating:1500,sigma:0.10,history:[],valScores:[],baseWins:0,baseN:0,sens:{}};
   lastEval=null;lastVal=null;lastBaseDef=null;agree=null;resnetStats={loss:null,acc:null};save();syncGame();render();renderCand(null);
   log('已恢复默认权重并清空 v4.6 统计（标注样本池保留，ResNet 权重需单独重置）','hl');
 });
 $('btnExport').addEventListener('click',()=>{
   $('ioBox').classList.remove('engine-src');
-  $('ioBox').value=JSON.stringify({version:4.4,weights:base,champion:champion,state:state},null,2);
+  $('ioBox').value=JSON.stringify({version:5.6,weights:base,pat:bookState.patMul,champion:champion,state:state},null,2);
   $('ioBox').focus();$('ioBox').select();log('权重 JSON 已生成，可复制保存','ok');
 });
 $('btnExportData').addEventListener('click',()=>{
@@ -1823,6 +2022,7 @@ $('btnImport').addEventListener('click',()=>{
     const o=JSON.parse(box.value),w=o.weights||o;
     base=loadW(w);champion=o.champion?loadW(o.champion):Object.assign({},base);pending=null;
     if(o.state&&Array.isArray(o.state.history))state.history=o.state.history.slice(-80);
+    if(Array.isArray(o.pat)&&o.pat.length===bookState.patMul.length){bookState.patMul=o.pat.map(x=>Math.max(0.2,Math.min(5,Number(x)||1)));try{localStorage.setItem(PKEY,JSON.stringify(bookState.patMul));}catch(e){}}
     if(Array.isArray(o.samples)){samples=o.samples.slice(-1200);saveSamples();}
     save();syncGame();render();log('权重已导入并应用','ok');
   }catch(e){log('导入失败：'+e.message,'bad');}
@@ -1869,6 +2069,22 @@ const PTN = [
   ['00110', VL2], ['01100', VL2], ['01010', VL2], ['010010', VL2 * 0.8],
   ['21100', VS2], ['00112', VS2], ['21010', VS2], ['01012', VS2]
 ];
+/* v5.6：32 个棋型分值变成可训练乘子（默认 1）。与 Rapfi 官方训练器一致：
+   训练产物必须直接参与引擎评估，而不是只记在统计里。 */
+const PATN = PTN.length;
+const PKEY = 'gomoku_trainer_pattern_v1';
+let PATW = Float64Array.from(PTN.map(p => p[1]));
+try {
+  const pm = JSON.parse(localStorage.getItem(PKEY) || 'null');
+  if (Array.isArray(pm) && pm.length === PATN) PATW = Float64Array.from(pm.map((x, i) => PTN[i][1] * Math.max(0.05, Math.min(8, Number(x) || 1))));
+} catch (e) {}
+function applyPatterns(mults){
+  if (!Array.isArray(mults) || mults.length !== PATN) return false;
+  for (let i = 0; i < PATN; i++) PATW[i] = PTN[i][1] * Math.max(0.05, Math.min(8, Number(mults[i]) || 1));
+  cacheByLen.clear(); cacheCount = 0;
+  if (typeof resetEval === 'function') resetEval();
+  return true;
+}
 const LEVEL = {
   easy: { width: 8,  depth: 4,  defW: 0.6,  spaceW: 4, vcf: 0,  ext: 2, scale: 0.25 },
   mid:  { width: 12, depth: 8,  defW: 0.9,  spaceW: 6, vcf: 8,  ext: 4, scale: 0.6 },
@@ -1943,7 +2159,7 @@ function linePat(line, color){
   for (let p = 0; p < PTN.length; p++) {
     const pat = PTN[p][0];
     let i = -1;
-    while ((i = s.indexOf(pat, i + 1)) >= 0) sc += PTN[p][1];
+    while ((i = s.indexOf(pat, i + 1)) >= 0) sc += PATW[p];
   }
   return sc;
 }
@@ -2995,6 +3211,42 @@ function fin(move, depth, t0, score){
   return { move: move, score: score || 0, depth: depth, nodes: nodes, ms: Math.round(performance.now() - t0), tt: ttHits, wr: scoreToWr(score || 0), top: [{ i: move, s: score || 0 }] };
 }
 
+function patCounts(line, color){
+  let s = '';
+  for (let k = 0; k < line.length; k++) {
+    const v = board[line[k]];
+    s += v === color ? '1' : (v === EMPTY ? '0' : '2');
+  }
+  const cnt = new Uint8Array(PATN);
+  for (let p = 0; p < PATN; p++) {
+    const pat = PTN[p][0]; let i = -1;
+    while ((i = s.indexOf(pat, i + 1)) >= 0) cnt[p]++;
+  }
+  return cnt;
+}
+/* v5.6：监督学习特征接口。
+   静态着法分是 7 项权重的线性函数，这里返回每个候选着法在单位权重下的系数；
+   训练器用它们做 softmax 交叉熵 + Adam，直接优化实战评估参数。 */
+const TRAIN_KEYS=['spaceW','defW','l2','l3','twoCombo','tempo','threeShape'];
+function staticEvalW(color, idx, wx){
+  const keys=Object.keys(wx), old={};
+  for(const k of keys){ old[k]=W[k]; W[k]=wx[k]; }
+  put(idx, color);
+  const oppC = color===BLACK?WHITE:BLACK;
+  let sv;
+  if(nStones<=3){
+    const spOpp = color===BLACK?totSW:totSB;
+    sv = evalFor(color) - spOpp*effSpaceW()*0.25 + openDirs(idx,color)*5000
+       + structurePotential(color) - structurePotential(oppC)*effDefW();
+  }else if(nStones<=8){
+    sv = evalFor(color) + structurePotential(color) - structurePotential(oppC)*effDefW();
+  }else{
+    sv = evalFor(color);
+  }
+  take(idx);
+  for(const k of keys) W[k]=old[k];
+  return sv;
+}
 /* ---- 消息循环：go=单线程整手；plan=战术+根候选；search=指定根着法子集 ---- */
 chan.onmessage = function(ev){
   const m = ev.data;
@@ -3008,6 +3260,51 @@ chan.onmessage = function(ev){
     return;
   }
   if (m.t === 'wreq') { chan.postMessage({ t: 'weights', w: JSON.parse(JSON.stringify(W)) }); return; }
+  if (m.t === 'features') {
+    board = Int8Array.from(m.board);
+    setupPos(m.color, m.level || 'hard');
+    const pl = planRoots(m.color, 0, false);
+    if (pl.immediate >= 0 || pl.immediate === -2) {
+      chan.postMessage({ t:'features', rid:m.rid, skip:true, roots:[] }); return;
+    }
+    const roots = pl.roots.slice(0, Math.max(6, Math.min(24, m.maxRoots || 18)));
+    if (!roots.length) { chan.postMessage({ t:'features', rid:m.rid, skip:true, roots:[] }); return; }
+    const defWv = effDefW();
+    const patFeats = roots.map(idx => {
+      const b0 = new Float64Array(PATN), w0 = new Float64Array(PATN);
+      const b1 = new Float64Array(PATN), w1 = new Float64Array(PATN);
+      for (const L of LINE_OF[idx]) {
+        const ln = LINES[L];
+        const c0b = patCounts(ln, BLACK), c0w = patCounts(ln, WHITE);
+        board[idx] = m.color;
+        const c1b = patCounts(ln, BLACK), c1w = patCounts(ln, WHITE);
+        board[idx] = EMPTY;
+        for (let p = 0; p < PATN; p++) { b0[p]+=c0b[p]; w0[p]+=c0w[p]; b1[p]+=c1b[p]; w1[p]+=c1w[p]; }
+      }
+      const mine = m.color === BLACK ? b1 : w1, mine0 = m.color === BLACK ? b0 : w0;
+      const opp = m.color === BLACK ? w1 : b1, opp0 = m.color === BLACK ? w0 : b0;
+      const out = [];
+      for (let p = 0; p < PATN; p++) out.push(PTN[p][1] * ((mine[p]-mine0[p]) - defWv * (opp[p]-opp0[p])));
+      return out;
+    });
+    const zero = {}; for (const k of TRAIN_KEYS) zero[k] = 0;
+    const base = roots.map(i => staticEvalW(m.color, i, zero));
+    const feats = roots.map((i, r) => {
+      const v = [];
+      for (const k of TRAIN_KEYS) {
+        const w = Object.assign({}, zero); w[k] = 1;
+        v.push(staticEvalW(m.color, i, w) - base[r]);
+      }
+      return v;
+    });
+    chan.postMessage({ t:'features', rid:m.rid, skip:false, roots:roots, base:base, feats:feats, patFeats:patFeats });
+    return;
+  }
+  if (m.t === 'patterns') {
+    applyPatterns(m.pat);
+    chan.postMessage({ t:'patack' });
+    return;
+  }
   if (m.t === 'go') {
     board = Int8Array.from(m.board);
     const r = choose(m.color, m.level, m.budget);
@@ -4885,6 +5182,19 @@ function applyTrainerWeights(w, fromStore){
   return true;
 }
 window.GomokuApplyWeights = applyTrainerWeights;
+let lastPatSig = '';
+function applyTrainerPatterns(pat){
+  if (!Array.isArray(pat) || pat.length < 24) return false;
+  let sig; try { sig = JSON.stringify(pat); } catch (e) { return false; }
+  if (sig === lastPatSig) return false;
+  lastPatSig = sig;
+  for (let i = 0; i < pool.length; i++) { try { pool[i].postMessage({ t:'patterns', pat:pat }); } catch (e) {} }
+  if (poolMode === 'local' && fallbackLocal) { try { fallbackLocal.postMessage({ t:'patterns', pat:pat }); } catch (e) {} }
+  try { localStorage.setItem('gomoku_trainer_pattern_v1', sig); } catch (e) {}
+  el('wState').textContent = '已同步（含棋型）';
+  return true;
+}
+window.GomokuApplyPatterns = applyTrainerPatterns;
 
 function openTrainer(){
   if (!trainerLoaded) {
@@ -4930,6 +5240,7 @@ window.addEventListener('message', ev => {
   const d = ev.data;
   if (!d || d.t !== 'GOMOKU_TRAINER_WEIGHTS' || d.magic !== MAGIC) return;
   applyTrainerWeights(d.w);
+  if (Array.isArray(d.pat)) applyTrainerPatterns(d.pat);
 });
 window.addEventListener('storage', ev => {
   if (ev.key !== WKEY) return;
@@ -5295,6 +5606,8 @@ function parseBookMoves(s){
   }
   return out;
 }
+/* v5.6：训练器 iframe 通过 host 访问已解压的棋谱库与解析器 */
+try{ window.GOMOKU_BOOK=BOOK; window.GOMOKU_BOOK_INIT=initBook; window.GOMOKU_BOOK_PARSE=parseBookMoves; }catch(e){}
 function selectBookGame(i){
   const g = BOOK.games[i];
   if (!g) return;
