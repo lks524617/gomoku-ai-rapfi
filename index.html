@@ -609,7 +609,7 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
 <div class="wrap">
   <div class="thead">
     <div>
-      <h1>自对弈训练器 · 全功能实验台 v5.1</h1>
+      <h1>自对弈训练器 · 全功能实验台 v5.2</h1>
       <p>v4.8 在 v4.7 全链路上补齐<strong>自由度与可观测性</strong>：ResNet18 模式可实时调网络规模（32→256 通道 / 5→15 残差块）、SE 注意力、学习率、batch、梯度累积、回放池、8 向增强、价值头权重，无需重启服务；仪表盘补全训练步数 / Top3 / 价值 MAE / 学习率曲线 / 回放池 / 参数量 / 设备。保留 Rapfi 官方训练器、7 权重自对弈、蒸馏与样本池。</p>
     </div>
     <div class="badge" id="runBadge">待机</div>
@@ -707,6 +707,19 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
           <button class="btn sm" id="btnApply" type="button">应用到游戏</button>
         </div>
         <textarea id="ioBox" class="engine-src" spellcheck="false"></textarea>
+      </div>
+
+      <div class="card">
+        <h3>训练效果对照实验 <em id="abInfo">未运行</em></h3>
+        <p class="hint">用<strong>当前实战权重</strong>与<strong>未训练默认权重</strong>在相同开局、相同思考预算下双色对弈。注意：官方/ResNet 模式训练出的网络不会自动改写这 7 项实战权重。</p>
+        <div class="f"><label>对局组数（每组 2 局：各执一次黑/白）</label><input type="number" id="inABPairs" value="6" min="2" max="20"></div>
+        <div class="f"><label>对照测试每手思考上限（毫秒）</label><input type="number" id="inABMs" value="120" min="40" max="600"></div>
+        <div class="row">
+          <button class="btn main" id="btnABRun" type="button">开始对照测试</button>
+          <button class="btn danger" id="btnABStop" type="button" disabled>停止</button>
+        </div>
+        <div class="prog"><i id="abBar"></i></div>
+        <p class="hint" id="abResult">结果将显示：胜负和、得分率、95% 置信区间、Elo 差。置信区间下界高于 50% 才能说“训练确实变强”。</p>
       </div>
 
       <div class="card">
@@ -992,6 +1005,78 @@ async function playGame(pair,wBlack,wWhite,budget,opening,label,gno,candBlack){
   if(!winner&&moves>=70)winner=-1;
   snap();return winner;
 }
+
+/* ---- v5.2 训练效果对照：当前实战权重 vs 未训练默认权重（不污染训练统计） ---- */
+let abRunning=false, abStop=false, abLast=null;
+function abElo(p){const q=Math.max(.01,Math.min(.99,p));return Math.round(400*Math.log10(q/(1-q)));}
+async function runABTest(){
+  if(abRunning){log('对照测试已在运行，请等待或先停止','dim');return;}
+  if(same(base,DEF)){
+    const msg='当前实战权重与未训练默认权重完全相同：训练成果没有落到这 7 项参数（官方/ResNet 模式不会自动改写它们）。';
+    $('abResult').textContent=msg;log(msg,'warn');return;
+  }
+  abRunning=true;abStop=false;stopFlag=false;
+  const oldMode=trainMode, btn=$('btnABRun'), stopBtn=$('btnABStop');
+  btn.disabled=true;stopBtn.disabled=false;
+  const pairsN=Math.max(2,Math.min(20,Math.round(Number($('inABPairs').value)||6)));
+  const ms=Math.max(40,Math.min(600,Math.round(Number($('inABMs').value)||120)));
+  const budget=budgetFor(ms), ps=ensurePairs(), tasks=[];
+  for(let j=0;j<pairsN;j++){
+    const op=VAL_OPEN[j%VAL_OPEN.length];
+    tasks.push({opening:op,candBlack:true},{opening:mirror(op),candBlack:false});
+  }
+  let next=0,wins=0,losses=0,draws=0,pt=0;
+  const pairPt=new Array(pairsN).fill(0);
+  $('abInfo').textContent='0 / '+tasks.length;
+  $('abBar').style.width='0%';
+  $('abResult').textContent='测试中…';
+  log('效果对照：当前权重 vs 默认权重 · '+tasks.length+' 局 · '+ms+'ms/手 · 双色配对','hl');
+  try{
+    trainMode='builtin';
+    await Promise.all(ps.map(async pair=>{
+      while(next<tasks.length&&!abStop&&!stopFlag){
+        const k=next++,t=tasks[k];
+        const winner=await playGame(pair,t.candBlack?base:DEF,t.candBlack?DEF:base,
+          budget,'对照测试',t.candBlack?'训练执黑':'训练执白',k+1,t.candBlack);
+        if(abStop)return;
+        let p=0;
+        if(winner===(t.candBlack?BLACK:WHITE)){wins++;p=1;}
+        else if(winner===(t.candBlack?WHITE:BLACK)){losses++;}
+        else{draws++;p=0.5;}
+        pt+=p;pairPt[k>>1]+=p/2;
+        const done=wins+losses+draws;
+        $('abInfo').textContent=done+' / '+tasks.length;
+        $('abBar').style.width=(done/tasks.length*100).toFixed(1)+'%';
+      }
+    }));
+  }finally{
+    trainMode=oldMode;abRunning=false;
+    btn.disabled=false;stopBtn.disabled=true;
+  }
+  const n=wins+losses+draws;
+  if(!n){$('abResult').textContent='已停止，没有完整对局';return;}
+  const score=pt/n;
+  const mean=pairPt.reduce((a,b)=>a+b,0)/pairsN;
+  let va=0;for(const p of pairPt)va+=(p-mean)*(p-mean);
+  const se=pairsN>1?Math.sqrt(va/(pairsN*(pairsN-1))):Math.sqrt(score*(1-score)/n);
+  const lo=Math.max(0,score-1.96*se),hi=Math.min(1,score+1.96*se);
+  let verdict='差异不显著（建议加局数）';
+  if(lo>0.5)verdict='训练有效（95% 置信）';
+  else if(hi<0.5)verdict='训练后反而更弱（95% 置信）';
+  else if(score>=0.55)verdict='倾向训练有效，但证据不足';
+  else if(score<=0.45)verdict='倾向训练变弱，但证据不足';
+  const elo=abElo(score);
+  let txt='当前权重 '+wins+' 胜 / '+losses+' 负 / '+draws+' 和 · 得分率 '+(score*100).toFixed(1)+'%'
+    +' · 95% CI '+(lo*100).toFixed(1)+'–'+(hi*100).toFixed(1)+'%'
+    +' · Elo 差 '+(elo>0?'+':'')+elo+' · '+verdict;
+  if(abStop)txt+='（中途停止，仅供参考）';
+  abLast={wins:wins,losses:losses,draws:draws,n:n,score:score,lo:lo,hi:hi,elo:elo,verdict:verdict};
+  $('abResult').textContent=txt;
+  log('效果对照完成：'+txt,score>0.5?'ok':'dim');
+}
+function stopABTest(){if(!abRunning)return;abStop=true;$('btnABStop').disabled=true;log('正在停止对照测试…','dim');}
+$('btnABRun').addEventListener('click',()=>{runABTest().catch(e=>{log('对照测试异常：'+e.message,'err');});});
+$('btnABStop').addEventListener('click',stopABTest);
 
 /* 双色配对：同一开局/同一对手，候选各执黑白一次；按“对”估计方差 */
 async function evaluate(w,opponents,ms,n,tag,setKey,round){
