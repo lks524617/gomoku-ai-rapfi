@@ -609,7 +609,7 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
 <div class="wrap">
   <div class="thead">
     <div>
-      <h1>自对弈训练器 · 全功能实验台 v5.6</h1>
+      <h1>自对弈训练器 · 全功能实验台 v5.7</h1>
       <p>v4.8 在 v4.7 全链路上补齐<strong>自由度与可观测性</strong>：ResNet18 模式可实时调网络规模（32→256 通道 / 5→15 残差块）、SE 注意力、学习率、batch、梯度累积、回放池、8 向增强、价值头权重，无需重启服务；仪表盘补全训练步数 / Top3 / 价值 MAE / 学习率曲线 / 回放池 / 参数量 / 设备。保留 Rapfi 官方训练器、7 权重自对弈、蒸馏与样本池。</p>
     </div>
     <div class="badge" id="runBadge">待机</div>
@@ -719,16 +719,15 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
       </div>
 
       <div class="card">
-        <h3>训练效果对照实验 <em id="abInfo">未运行</em></h3>
-        <p class="hint">用<strong>当前实战权重</strong>与<strong>未训练默认权重</strong>从<strong>空盘</strong>双色对弈（各执黑/白一次）。v5.5 修复：此前给黑棋预置开局子，实测 300ms 下黑方 8:0 全胜，每对必一胜一负、Elo 恒 0；空盘下先手均衡、权重差异才体现。注意：官方/ResNet 模式训练出的网络不会自动改写这 7 项实战权重。</p>
-        <div class="f"><label>对局组数（每组 2 局：不同开局，各执一次黑/白）</label><input type="number" id="inABPairs" value="10" min="2" max="20"></div>
-        <div class="f"><label>对照测试每手思考上限（毫秒，建议 ≥300；120ms 和棋率极高）</label><input type="number" id="inABMs" value="300" min="40" max="600"></div>
+        <h3>棋谱局面双色对照实验 <em id="abInfo">未运行</em></h3>
+        <p class="hint">与 v5.6 监督训练<strong>同源</strong>：从内置 RenjuNet 棋谱抽中局局面，让<strong>当前权重</strong>与<strong>未训练默认权重</strong>在同一局面分别选点，以<strong>职业着法吻合率</strong>（Top1/Top3）为信号。样本按<strong>轮到黑方 / 轮到白方</strong>分两组双色统计，不再受「无禁手先手必胜 → 每对 1:1 → Elo 恒 0」污染。注意：官方/ResNet 训练不会自动改写这 7 项实战权重。</p>
+        <div class="f"><label>棋谱局数（每局取连续 2 个中局点（黑/白各一）× 8 向增强）</label><input type="number" id="inABPairs" value="120" min="40" max="1000" step="20"></div>
         <div class="row">
-          <button class="btn main" id="btnABRun" type="button">开始对照测试</button>
+          <button class="btn main" id="btnABRun" type="button">开始棋谱对照测试</button>
           <button class="btn danger" id="btnABStop" type="button" disabled>停止</button>
         </div>
         <div class="prog"><i id="abBar"></i></div>
-        <p class="hint" id="abResult">结果将显示：胜负和、决胜局、得分率、95% 置信区间、Elo 差。和棋率超过 50% 时测试无分辨力；确认变弱可用左侧「恢复默认」回滚。</p>
+        <p class="hint" id="abResult">结果将显示：当前/默认 Top1、Top3、Top1 配对差及 95% 置信区间、等效 Elo、黑/白双色视角分项。同参数自检应回到 0；确认变弱可用左侧「恢复默认」回滚。</p>
       </div>
 
       <div class="card">
@@ -1040,89 +1039,108 @@ async function playGame(pair,wBlack,wWhite,budget,opening,label,gno,candBlack){
   snap();return winner;
 }
 
-/* ---- v5.2 训练效果对照：当前实战权重 vs 未训练默认权重（不污染训练统计） ---- */
+/* ---- v5.7 棋谱局面双色对照：与监督训练同源，用职业着法吻合率代替胜负 Elo。
+       无禁手五子棋先手必胜会让"空盘双色对弈"坍缩成每对 1:1、配对方差 0、Elo 恒 0；
+       改用棋谱真实中局局面，双方在同一局面分别选点，按轮到黑/白分双色视角统计。 ---- */
 let abRunning=false, abStop=false, abLast=null;
 function abElo(p){const q=Math.max(.01,Math.min(.99,p));return Math.round(400*Math.log10(q/(1-q)));}
+function abScoreOne(s,w,pat){
+  const sc=s.f.map(f=>f.reduce((a,x,k)=>a+x*w[k],0)/1000000);
+  for(let p=0;p<pat.length;p++)for(let c=0;c<sc.length;c++)sc[c]+=s.pf[c][p]*pat[p]/1000000;
+  const ord=sc.map((v,i)=>({v:v,i:i})).sort((a,b)=>b.v-a.v);
+  return {h1:ord[0].i===s.y?1:0,h3:ord.slice(0,3).some(x=>x.i===s.y)?1:0};
+}
+function abAcc(rows,w,pat){
+  let a=0,b=0;
+  for(const s of rows){const r=abScoreOne(s,w,pat);a+=r.h1;b+=r.h3;}
+  return {top1:rows.length?a/rows.length:0,top3:rows.length?b/rows.length:0};
+}
+async function abExtract(list,worker){
+  const out=[];let done=0;
+  for(const s of list){
+    if(abStop||stopFlag)break;
+    const r=await worker.features(s.board,s.side);
+    const li=r&&r.roots?r.roots.indexOf(s.label):-1;
+    if(li>=0&&r.patFeats&&r.patFeats[li])out.push({f:r.feats,pf:r.patFeats,y:li,side:s.side});
+    if((++done)%200===0){
+      $('abInfo').textContent=done+' / '+list.length+' 局面';
+      $('abBar').style.width=(done/list.length*80).toFixed(1)+'%';
+    }
+  }
+  return out;
+}
 async function runABTest(){
   if(abRunning){log('对照测试已在运行，请等待或先停止','dim');return;}
-  if(same(base,DEF)){
-    const msg='当前实战权重与未训练默认权重完全相同：训练成果没有落到这 7 项参数（官方/ResNet 模式不会自动改写它们）。';
+  const allSame=same(base,DEF)&&bookState.patMul.every(x=>Math.abs(x-1)<0.001);
+  if(allSame){
+    const msg='当前参数与未训练默认完全相同：训练成果没有落到实战参数（官方/ResNet 模式不会自动改写它们）。';
     $('abResult').textContent=msg;log(msg,'warn');return;
   }
+  const BK=host&&host.GOMOKU_BOOK;
+  if(!BK||typeof host.GOMOKU_BOOK_INIT!=='function'||typeof host.GOMOKU_BOOK_PARSE!=='function'){
+    const msg='当前页面未接入棋谱库，请刷新页面后再试';$('abResult').textContent=msg;log(msg,'bad');return;
+  }
   abRunning=true;abStop=false;stopFlag=false;
-  const oldMode=trainMode, btn=$('btnABRun'), stopBtn=$('btnABStop');
+  const btn=$('btnABRun'),stopBtn=$('btnABStop');
   btn.disabled=true;stopBtn.disabled=false;
-  const pairsN=Math.max(2,Math.min(20,Math.round(Number($('inABPairs').value)||6)));
-  const ms=Math.max(40,Math.min(600,Math.round(Number($('inABMs').value)||120)));
-  const budget=budgetFor(ms), ps=ensurePairs(), tasks=[];
-  for(let j=0;j<pairsN;j++){
-    /* v5.5：必须用空盘开局。此前给黑棋预置一子，实测 300ms 下黑方 8:0 全胜，
-       双色配对每对必然一胜一负 → 配对方方差 0、Elo 恒 0，与是否镜像无关。
-       空盘下第一手双方都走天元，从第二手起才由各自权重决定：
-       实测先手黑:白 ≈ 4:4，强弱权重能拉开差距（可达 100%）。 */
-    tasks.push({opening:null,candBlack:true},{opening:null,candBlack:false});
-  }
-  let next=0,wins=0,losses=0,draws=0,decWins=0,decLosses=0,pt=0,blackWins=0,whiteWins=0;
-  const pairPt=new Array(pairsN).fill(0);
-  $('abInfo').textContent='0 / '+tasks.length;
-  $('abBar').style.width='0%';
+  $('abInfo').textContent='载入棋谱库…';$('abBar').style.width='0%';
   $('abResult').textContent='测试中…';
-  log('效果对照：当前权重 vs 默认权重 · '+tasks.length+' 局 · '+ms+'ms/手 · 双色配对','hl');
+  log('棋谱双色对照：当前参数 vs 默认参数 · 同源监督信号','hl');
   try{
-    trainMode='builtin';
-    await Promise.all(ps.map(async pair=>{
-      while(next<tasks.length&&!abStop&&!stopFlag){
-        const k=next++,t=tasks[k];
-        const winner=await playGame(pair,t.candBlack?base:DEF,t.candBlack?DEF:base,
-          budget,'对照测试',t.candBlack?'训练执黑':'训练执白',k+1,t.candBlack);
-        if(abStop)return;
-        if(winner===BLACK)blackWins++;else if(winner===WHITE)whiteWins++;
-        let p=0;
-        if(winner===(t.candBlack?BLACK:WHITE)){wins++;decWins++;p=1;}
-        else if(winner===(t.candBlack?WHITE:BLACK)){losses++;decLosses++;}
-        else{draws++;p=0.5;}
-        pt+=p;pairPt[k>>1]+=p/2;
-        const done=wins+losses+draws;
-        $('abInfo').textContent=done+' / '+tasks.length;
-        $('abBar').style.width=(done/tasks.length*100).toFixed(1)+'%';
-      }
-    }));
+    await host.GOMOKU_BOOK_INIT();
+    if(!BK.ready||BK.games.length<1000)throw new Error('棋谱库不可用');
+    const nGames=Math.max(40,Math.min(1000,Math.round(Number($('inABPairs').value)||120)));
+    let seed=(Date.now()>>>0)||1;
+    const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
+    const pool=[];
+    for(let i=0;i<nGames*1.5&&pool.length<nGames;i++){
+      const g=BK.games[Math.floor(rnd()*BK.games.length)];
+      if(g&&g.moves)pool.push(g);
+    }
+    const raw=bookSamples(pool,2,true,rnd);
+    if(raw.length<80)throw new Error('有效棋谱不足，请增大棋谱局数');
+    if(!bookWorker)bookWorker=new GameWorker();
+    const rows=await abExtract(raw,bookWorker);
+    if(rows.length<60)throw new Error('有效特征不足（职业着法不在候选内），请增大棋谱局数');
+    const wCur=NUMK.map(k=>base[k]),patCur=bookState.patMul.slice();
+    const wDef=NUMK.map(k=>DEF[k]),patDef=new Array(PAT_DEF).fill(1);
+    const cur=abAcc(rows,wCur,patCur),def=abAcc(rows,wDef,patDef);
+    let dSum=0,dSq=0;
+    for(const s of rows){
+      const d=abScoreOne(s,wCur,patCur).h1-abScoreOne(s,wDef,patDef).h1;
+      dSum+=d;dSq+=d*d;
+    }
+    const n=rows.length,mean=dSum/n;
+    const varD=Math.max(0,dSq/n-mean*mean),se=Math.sqrt(varD/n);
+    const lo=mean-1.96*se,hi=mean+1.96*se;
+    const blackRows=rows.filter(s=>s.side===BLACK),whiteRows=rows.filter(s=>s.side===WHITE);
+    const bk=abAcc(blackRows,wCur,patCur),bd=abAcc(blackRows,wDef,patDef);
+    const wk=abAcc(whiteRows,wCur,patCur),wd=abAcc(whiteRows,wDef,patDef);
+    const elo=abElo(cur.top1)-abElo(def.top1);
+    let verdict='差异不显著（建议增大棋谱局数）';
+    if(lo>0)verdict='训练有效（95% 置信，职业着法吻合率提升）';
+    else if(hi<0)verdict='训练后反而更弱（95% 置信）';
+    else if(mean>0.01)verdict='倾向有效，证据不足';
+    else if(mean<-0.01)verdict='倾向变弱，证据不足';
+    let txt='当前权重 Top1 '+pct(cur.top1)+' / Top3 '+pct(cur.top3)
+      +' · 默认 Top1 '+pct(def.top1)+' / Top3 '+pct(def.top3)
+      +' · Top1 配对差 '+(mean>=0?'+':'')+(100*mean).toFixed(1)+'%'
+      +' · 95% CI '+(100*lo).toFixed(1)+' ~ '+(100*hi).toFixed(1)+'%'
+      +' · 等效 Elo '+(elo>=0?'+':'')+elo
+      +' · 黑方视角 '+(100*bk.top1).toFixed(1)+'% vs '+(100*bd.top1).toFixed(1)+'%'
+      +' · 白方视角 '+(100*wk.top1).toFixed(1)+'% vs '+(100*wd.top1).toFixed(1)+'%'
+      +' · '+verdict;
+    if(abStop)txt+='（中途停止，仅供参考）';
+    abLast={cur:cur,def:def,mean:mean,lo:lo,hi:hi,elo:elo,verdict:verdict,n:n};
+    $('abResult').textContent=txt;
+    log('棋谱双色对照完成：'+txt,mean>0?'ok':'dim');
+  }catch(e){
+    $('abResult').textContent='对照测试失败：'+e.message;
+    log('对照测试失败：'+e.message,'bad');
   }finally{
-    trainMode=oldMode;abRunning=false;
-    btn.disabled=false;stopBtn.disabled=true;
+    abRunning=false;btn.disabled=false;stopBtn.disabled=true;
+    $('abBar').style.width='100%';
   }
-  const n=wins+losses+draws;
-  if(!n){$('abResult').textContent='已停止，没有完整对局';return;}
-  const score=pt/n;
-  const mean=pairPt.reduce((a,b)=>a+b,0)/pairsN;
-  let va=0;for(const p of pairPt)va+=(p-mean)*(p-mean);
-  const seRaw=pairsN>1?Math.sqrt(va/(pairsN*(pairsN-1))):Math.sqrt(score*(1-score)/n);
-  /* v5.4：镜像配对会让每对都是一胜一负，pair 方差恒为 0；
-     此时必须用二项标准误，否则 CI 会塌成 50.0–50.0 的假精确。 */
-  const se=seRaw<1e-9?Math.sqrt(score*(1-score)/n):seRaw;
-  const lo=Math.max(0,score-1.96*se),hi=Math.min(1,score+1.96*se);
-  const decN=decWins+decLosses, drawRate=draws/n;
-  let verdict='差异不显著（建议加局数）';
-  if(drawRate>0.5)verdict='和棋过多，测试无分辨力（建议每手 ≥300ms 或加组数）';
-  else if(lo>0.5)verdict='训练有效（95% 置信）';
-  else if(hi<0.5)verdict='训练后反而更弱（95% 置信）';
-  else if(score>=0.55)verdict='倾向训练有效，但证据不足';
-  else if(score<=0.45)verdict='倾向训练变弱，但证据不足';
-  const firstRate=(blackWins+whiteWins)?blackWins/(blackWins+whiteWins):0.5;
-  /* v5.5：强弱悬殊时每对都是同分，方差本来就是 0，这是有效结果；
-     只有得分率≈50% 且方差 0（每对必一胜一负）才是结构失效。 */
-  if(firstRate>0.75)verdict='先手优势主导（黑 '+pct(firstRate)+'），权重差异未体现，请加组数或改用不同开局';
-  else if(seRaw<1e-9 && score>0.4 && score<0.6)verdict='配对零方差且得分率≈50%，测试结构失效';
-  const elo=abElo(score);
-  let txt='当前权重 '+wins+' 胜 / '+losses+' 负 / '+draws+' 和 · 决胜局 '+decWins+'胜/'+decLosses+'负'
-    +' · 和棋率 '+(drawRate*100).toFixed(1)+'% · 先手(黑)胜率 '+(firstRate*100).toFixed(1)+'%'
-    +' · 得分率 '+(score*100).toFixed(1)+'%'
-    +' · 95% CI '+(lo*100).toFixed(1)+'–'+(hi*100).toFixed(1)+'%'
-    +' · Elo 差 '+(elo>0?'+':'')+elo+' · '+verdict;
-  if(abStop)txt+='（中途停止，仅供参考）';
-  abLast={wins:wins,losses:losses,draws:draws,decWins:decWins,decLosses:decLosses,n:n,score:score,lo:lo,hi:hi,elo:elo,verdict:verdict};
-  $('abResult').textContent=txt;
-  log('效果对照完成：'+txt,drawRate>0.5?'warn':score>0.5?'ok':'dim');
 }
 function stopABTest(){if(!abRunning)return;abStop=true;$('btnABStop').disabled=true;log('正在停止对照测试…','dim');}
 $('btnABRun').addEventListener('click',()=>{runABTest().catch(e=>{log('对照测试异常：'+e.message,'err');});});
@@ -1641,7 +1659,7 @@ function bookSamples(games,perGame,augment,rnd){
     const ms=(host&&host.GOMOKU_BOOK_PARSE)?host.GOMOKU_BOOK_PARSE(g.moves||''):[];
     if(ms.length<14)continue;
     let got=0;
-    for(let p=10;p<Math.min(ms.length-1,34)&&got<perGame;p+=2){
+    for(let p=10;p<Math.min(ms.length-1,34)&&got<perGame;p++){
       const bd=new Array(225).fill(0);let ok=true;
       for(let j=0;j<p;j++){const q=ms[j];if(q<0||q>=225||bd[q]){ok=false;break;}bd[q]=(j%2===0)?BLACK:WHITE;}
       if(!ok||bd[ms[p]])continue;
