@@ -9,33 +9,26 @@ from urllib.parse import urlparse, parse_qs
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
 PORT = 18766
-VARIANTS = ["avx512vnni", "avxvnni", "avx512", "avx2", "sse"]
 
 
-def _path_from_env(name, default):
-    value = os.environ.get(name, "").strip()
-    return os.path.abspath(os.path.expanduser(value)) if value else default
-
-
-# 引擎二进制不包含在本仓库中。定位优先级：
-#   RAPFI_ENGINE_DIR 环境变量 > 仓库 third_party/rapfi-native > 桌面最新版 Meter Gomoku。
 def _detect_engine_dir():
+    """定位 rapfi-native：环境变量 > 仓库内置 > 桌面最新版 Meter Gomoku。"""
     env = os.environ.get("RAPFI_ENGINE_DIR", "").strip()
     if env:
         p = os.path.abspath(os.path.expanduser(env))
         if os.path.isdir(p):
             return p
-    for p in (os.path.join(ROOT, "third_party", "rapfi-native"),
-              os.path.join(ROOT, "rapfi-native"),
-              os.path.join(HERE, "third_party", "rapfi-native")):
+    for p in (os.path.join(HERE, "third_party", "rapfi-native"),
+              os.path.join(HERE, "rapfi-native")):
         if os.path.isdir(p):
             return p
     desk = os.path.join(os.path.expanduser("~"), "Desktop")
+    # 用户指定的最新版优先
     preferred = os.path.join(desk, "Meter Gomoku New v4.52", "rapfi-native")
     if os.path.isdir(preferred):
         return preferred
+    # 其余按引擎文件修改时间选最新
     cands = []
     try:
         for name in os.listdir(desk):
@@ -54,27 +47,25 @@ def _detect_engine_dir():
 
 
 ENGINE_DIR = _detect_engine_dir()
+VARIANTS = ["avx512vnni", "avxvnni", "avx512", "avx2", "sse"]
 
+DESK = r"C:\Users\Administrator\Desktop"
 
 def find_html():
-    """定位前端页面。优先使用仓库根目录 index.html；GOMOKU_HTML 可覆盖。"""
+    """Locate the Rapfi-integrated gomoku page.
+       The page may live in the desktop root or a subfolder (e.g. 新建文件夹 (2));
+       prefer a file that actually contains the RapfiBridge marker."""
     import glob
-    override = os.environ.get("GOMOKU_HTML", "").strip()
-    cands = []
-    if override:
-        cands.append(os.path.abspath(os.path.expanduser(override)))
-    cands += [os.path.join(ROOT, "index.html"),
-              os.path.join(ROOT, "五子棋AI-v4.2.html")]
-
-    # 兼容旧的桌面布局（可选，不依赖固定用户名）
-    desk = os.path.join(os.path.expanduser("~"), "Desktop")
-    if os.path.isdir(desk):
-        for pat in (os.path.join(desk, "*.html"),
-                    os.path.join(desk, "*", "*.html")):
-            for f in glob.glob(pat):
-                if "五子棋AI" in os.path.basename(f) and f not in cands:
-                    cands.append(f)
-
+    cands = [
+        os.path.join(DESK, "五子棋AI-v4.2.html"),
+        os.path.join(DESK, "新建文件夹 (2)", "五子棋AI-v4.2.html"),
+        os.path.join(DESK, "五子棋AI-训练一体化.html"),
+    ]
+    for pat in (os.path.join(DESK, "*.html"),
+                os.path.join(DESK, "*", "*.html")):
+        for f in glob.glob(pat):
+            if "五子棋AI" in os.path.basename(f) and f not in cands:
+                cands.append(f)
     for f in cands:
         if not os.path.isfile(f):
             continue
@@ -87,19 +78,13 @@ def find_html():
     for f in cands:
         if os.path.isfile(f):
             return f
-    return cands[0] if cands else os.path.join(ROOT, "index.html")
-
+    return os.path.join(DESK, "五子棋AI-v4.2.html")
 
 HTML_FILE = find_html()
 
 # ---------------- 工具 ----------------
 def log(*a):
     print("[rapfi-bridge]", *a, flush=True)
-
-
-def _popen_kwargs():
-    """Windows 下隐藏控制台窗口；POSIX 下不传该参数。"""
-    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}
 
 _THROTTLE = {}
 def log_throttled(key, *a, every=8.0):
@@ -164,23 +149,28 @@ class RapfiEngine:
         self.last_pv = []
         self.alive = False
 
+    def _exe_candidates(self):
+        """优先真实引擎（*-real.exe）；外壳 StyleProxy 会用棋风模型改写选点，
+           并且强制多 PV / 额外候选，既降速又改变引擎原本的判断。"""
+        for v in VARIANTS:
+            for name in ("RapfiEngine-%s-real.exe" % v, "RapfiEngine-%s.exe" % v):
+                exe = os.path.join(ENGINE_DIR, name)
+                if os.path.isfile(exe):
+                    yield v, exe
+
     def _pick_variant(self):
         """按 NOTICE.txt 的建议：对每个变体做一次真实 300ms 搜索作为 smoke test。
-           仅 ABOUT 存活不够——avx512vnni 曾通过 ABOUT 却在搜索时 SIGILL。"""
-        candidates = [(v, os.path.join(ENGINE_DIR, "RapfiEngine-%s.exe" % v))
-                      for v in VARIANTS]
-        if os.name != "nt":
-            candidates.append(("native", os.path.join(ENGINE_DIR, "RapfiEngine")))
-        for v, exe in candidates:
-            if not os.path.isfile(exe):
-                continue
+           仅 ABOUT 存活不够——avx512vnni 曾通过 ABOUT 却在搜索时 SIGILL。
+           关键：测试进程必须在拿到坐标后彻底结束，再用全新进程正式启动。
+           旧实现复用测试进程，中心测试子 7,7 因 RESTART 时搜索未停而残留，
+           导致后续所有局面被多算一颗黑子、误判成 +M15 必胜（棋力假象）。"""
+        for v, exe in self._exe_candidates():
             p = None
             try:
                 p = subprocess.Popen([exe], cwd=ENGINE_DIR,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True,
-                                     bufsize=1, **_popen_kwargs())
-                # 临时 reader 收集输出
+                                     bufsize=1, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 q2 = queue.Queue()
                 def rd(stream):
                     try:
@@ -203,12 +193,13 @@ class RapfiEngine:
                         got = True
                         break
                 if got and p.poll() is None:
-                    self.proc, self.exe, self.variant = p, exe, v
-                    self.q = q2
-                    self.reader = th
-                    log("using variant", v, "(300ms smoke test passed)")
+                    # 测试进程立即销毁，绝不把带测试子的进程交给正式对局。
+                    try: p.kill(); p.wait(timeout=1)
+                    except Exception: pass
+                    self.exe, self.variant = exe, v
+                    log("using variant", v, "(300ms smoke test passed, fresh process will start)")
                     return True
-                log("variant", v, "failed smoke test (rc=%s)" % p.poll())
+                log("variant", v, os.path.basename(exe), "failed smoke test (rc=%s)" % p.poll())
                 try: p.kill()
                 except Exception: pass
             except Exception as e:
@@ -241,12 +232,19 @@ class RapfiEngine:
             if not self._pick_variant():
                 log("no usable Rapfi variant found")
                 return False
-            # _pick_variant 的 smoke test 已建立 reader/queue，并下了 7,7 一手；
-            # 这里重置棋盘并施加正式配置。
-            self._drain()
-            self._send_nowait("YXSHOWINFO")
+            # 全新进程，棋盘从空白 START 15 开始，杜绝 smoke test 残留子。
+            try:
+                self.proc = subprocess.Popen([self.exe], cwd=ENGINE_DIR,
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True, bufsize=1,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            except Exception as e:
+                log("engine start failed:", e)
+                return False
+            self.q = queue.Queue()
+            self.reader = threading.Thread(target=self._reader_loop, daemon=True)
+            self.reader.start()
             self.gui = True
-            # 可调参数：线程数 / 哈希 / 规则 / 后台思考（前端可覆盖）
             th = int(getattr(self, "threads", 0) or 0)
             if th <= 0:
                 th = os.cpu_count() or 4
@@ -255,18 +253,20 @@ class RapfiEngine:
             rl = int(getattr(self, "rule", 0) or 0)
             pd = int(getattr(self, "ponder", 0) or 0)
             self.threads, self.hash_mb, self.rule, self.ponder = th, hmb, rl, pd
+            self._send_nowait("YXSHOWINFO")
             self._send_nowait("INFO RULE %d" % rl)
             self._send_nowait("INFO HASH_SIZE %d" % (hmb * 1024))
             self._send_nowait("INFO THREAD_NUM %d" % th)
             self._send_nowait("INFO TIMEOUT_TURN 1000")
             self._send_nowait("INFO PONDERING %d" % pd)
             self._send_nowait("INFO SHOW_DETAIL 3")
+            self._send_nowait("START 15")
             self._send_nowait("RESTART")
             log("config threads=%d hash=%dMB rule=%d ponder=%d" % (th, hmb, rl, pd))
             self._drain()
             time.sleep(0.15)
             self.alive = True
-            log("engine started:", self.variant)
+            log("engine started:", self.variant, os.path.basename(self.exe))
             return True
 
     def _send_nowait(self, s):
@@ -441,15 +441,24 @@ class RapfiEngine:
 
     def set_board(self, board, side, no_search=False):
         """board: 15x15, 0空 1黑 2白；side: 1=引擎执黑 2=引擎执白。
-           no_search=True 时用 YXBOARD（只设棋盘、不触发搜索），供 YXNBEST/BALANCE 使用。"""
-        lines = []
+           no_search=True 时用 YXBOARD（只设棋盘、不触发搜索），供 YXNBEST/BALANCE 使用。
+
+           关键：Rapfi 的 BOARD 指令用「最后一颗子是谁下的」判断轮到谁走。
+           旧实现按行优先罗列，最后一颗常常是引擎自己的子，引擎于是以为
+           对手要走，按错误行棋方搜索，出现 +M15 假杀棋和明显弱手。
+           这里把对手的子（值 2）固定放在末尾，保证引擎按正确行棋方搜索。"""
+        own_lines, opp_lines = [], []
         for y in range(15):
             for x in range(15):
                 v = board[y][x]
-                if v:
-                    own = 1 if v == side else 2
-                    px, py = internal_to_protocol(x, y)
-                    lines.append("%d,%d,%d" % (px, py, own))
+                if not v:
+                    continue
+                px, py = internal_to_protocol(x, y)
+                if v == side:
+                    own_lines.append("%d,%d,1" % (px, py))
+                else:
+                    opp_lines.append("%d,%d,2" % (px, py))
+        lines = own_lines + opp_lines
         head = "YXBOARD" if no_search else "BOARD"
         cmd = head + "\n" + "\n".join(lines) + "\nDONE"
         self._send_nowait(cmd)
@@ -889,9 +898,10 @@ def main():
     def kill_port_owner():
         """老版本桥接没有 /api/quit，只能按端口找 PID 干掉，保证双击必然重启成功。"""
         try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             out = subprocess.check_output(["netstat", "-ano", "-p", "tcp"],
-                                          text=True, errors="ignore", timeout=10,
-                                          **_popen_kwargs())
+                                          creationflags=flags, text=True,
+                                          errors="ignore", timeout=10)
         except Exception as e:
             log("netstat failed:", e)
             return False
@@ -909,7 +919,8 @@ def main():
                 continue
             try:
                 subprocess.run(["taskkill", "/F", "/T", "/PID", pid],
-                               capture_output=True, timeout=10, **_popen_kwargs())
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                               capture_output=True, timeout=10)
                 log("killed stale listener pid", pid)
                 killed = True
             except Exception:
