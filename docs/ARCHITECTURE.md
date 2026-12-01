@@ -23,12 +23,14 @@
 - `/api/teacher` 同时接受 15×15 嵌套棋盘和 225 长度扁平棋盘，供训练器批量采标。
 - 页面由桥接直接从 `index.html` 读取并返回；`GOMOKU_HTML` 可覆盖。
 
-## 3. ResNet18 蒸馏服务（server/resnet18_distill.py, :18767）
+## 3. Alpha-SE 网络蒸馏服务（server/resnet18_distill.py, :18767）
 
-- 真正的 ResNet18 结构：BasicBlock 2/2/2/2，通道 64/128/256/512，约 1128 万参数。
-- 输入为 3 通道 15×15 平面（己方、对方、行棋方），输出策略头 225 维和价值头标量。
-- 训练样本来自 `/api/teacher` 的 Rapfi 标注：策略目标是引擎走点，价值目标是引擎胜率。
-- 损失为带合法手掩码的交叉熵 + 价值回归；checkpoint 由 `RESNET_CKPT` 指定，保存 step/epoch/历史曲线。
+- 参考 `iamlinxuhan/GomokuAI_ResNet18/network.py`：4 通道输入 + SE 注意力残差塔 + 1×1 卷积空间策略头，输出 225 维策略 logits 与 tanh 价值。
+- 网络规模按硬件自适应（CPU / GPU 显存分档），可用 `RESNET_FILTERS`、`RESNET_BLOCKS`、`RESNET_SE` 等环境变量覆盖。
+- 训练样本来自 `/api/teacher` 的 Rapfi 标注：策略目标是引擎走点，价值目标是引擎胜率；服务内维护有界经验回放，混合新旧样本训练。
+- 8 向对称增强（旋转 + 翻转，策略坐标同步变换）、AdamW + 梯度裁剪 + 预热/余弦退火/热重启，CUDA 下启用 AMP。
+- 带合法手掩码的交叉熵（少量 label smoothing）+ 价值回归；checkpoint 由 `RESNET_CKPT` 指定，保存结构参数、优化器状态、step/epoch/历史曲线，支持断点续训。
+- 旧版 3 通道全局池化 checkpoint 会做有限层权重迁移，头部分量重新初始化；建议点「重置网络」以完整启用新结构。
 - 这是一条实验线路，与官方 NNUE 训练流水线互不干扰。
 
 ## 4. 官方 NNUE 训练流水线（server/rapfi_official_trainer.py, :18768）

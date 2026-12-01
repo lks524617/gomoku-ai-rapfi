@@ -1191,7 +1191,7 @@ async function runResnetBatch(){
   if(samples.length<8){log('有效标注不足 8 条，无法训练 ResNet18','bad');stopFlag=true;return;}
   const use=samples.slice(-600);
   $('runInfo').textContent='批次 '+state.batch+' · ResNet18 训练中';
-  log('ResNet18 蒸馏：'+use.length+' 条样本 · '+Number(st.params||0).toLocaleString()+' 参数 · 训练 2 epoch','hl');
+  log('Alpha-SE 蒸馏：'+use.length+' 条样本 · '+Number(st.params||0).toLocaleString()+' 参数'+(st.arch_name?' · '+st.arch_name:'')+' · 训练 2 epoch','hl');
   const r=await RB.train(use,2,32);
   if(!r||!r.ok){log('ResNet18 训练失败：'+((r&&r.error)||'无响应'),'bad');return;}
   resnetStats={loss:r.result.loss,acc:r.result.acc};
@@ -1370,7 +1370,7 @@ async function loop(){
     official:'Rapfi 官方训练器：原生引擎自对弈生成 simple_binary 数据，调用官方 train.py 训练 mix6 NNUE，再导出引擎可读权重。需启动主 bat 拉起训练服务。',
     builtin:'内置引擎自对弈：优化内置引擎的评估权重（候选对当前权重，默认作锚点）。',
     teacher:'Rapfi 蒸馏：逐手采集原生引擎的最佳点与胜率，内置引擎在相同局面拟合其选点；用监督信号直接学棋力。需桥接就绪。',
-    resnet:'ResNet18 蒸馏：1128 万参数真网络，策略头学 Rapfi 选点、价值头学胜率；训练后可在普通模式点“ResNet 走一手”真实对局。需先运行 ResNet18 服务。',
+    resnet:'Alpha-SE 网络蒸馏：SE 注意力残差塔 + 空间策略头，策略学 Rapfi 选点、价值学胜率；8 向对称增强与经验回放提升小样本训练效果。训练后可在普通模式点“ResNet 走一手”真实对局。需先运行 ResNet18 服务。',
     'rapfi-self':'Rapfi 自对弈：双方均为 Rapfi 原生引擎，用于基准/观察（可调权重不参与，分数仅作参考）。需桥接就绪。',
     'rapfi-vs':'Rapfi vs 内置引擎：候选为内置引擎（可调权重），对手为 Rapfi 原生引擎，用战胜 Rapfi 的信号优化权重。需桥接就绪。'
   };
