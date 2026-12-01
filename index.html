@@ -43,6 +43,8 @@ body{
 .pill b{color:var(--text);font-family:var(--mono);font-size:12px}
 .pill.btn-pill{cursor:pointer;border-color:var(--accent);background:var(--accent);color:#fff8e9;font-weight:700;transition:.15s}
 .pill.btn-pill:hover{filter:brightness(1.07)}
+.pill.btn-book{border-color:#c9922e;background:linear-gradient(135deg,#e0a73a,#b9761b);color:#fff8e9;font-weight:800;box-shadow:0 0 0 1px rgba(224,167,58,.35),0 2px 8px rgba(185,118,27,.3)}
+.pill.btn-book:hover{filter:brightness(1.12)}
 .theme-mini{display:flex;border:1px solid var(--line);border-radius:7px;overflow:hidden;background:var(--bg1)}
 .theme-mini button{border:0;background:transparent;color:var(--muted);font:inherit;font-size:11.5px;padding:5px 9px;cursor:pointer}
 .theme-mini button.active{background:var(--accent-soft);color:var(--accent);font-weight:700}
@@ -284,7 +286,7 @@ window.addEventListener('error', function (e) {
         <button type="button" data-v="dark">深</button>
         <button type="button" data-v="dusk">暮</button>
       </div>
-      <button class="pill btn-pill" id="btnBook" type="button" title="搜索 RenjuNet 16.6 万盘职业棋谱">棋谱库</button>
+      <button class="pill btn-book" id="btnBook" type="button" title="搜索 RenjuNet 16.6 万盘职业棋谱，一键导入主界面复盘">📚 棋谱库</button>
       <button class="pill btn-pill" id="btnTrainer" type="button">训练器 →</button>
       <button class="pill btn-pill" id="btnTrainerPopup" type="button" title="在独立窗口打开训练器，可切到别的标签页后台挂机">独立训练 ↗</button>
     </div>
