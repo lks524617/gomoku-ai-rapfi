@@ -609,7 +609,7 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
 <div class="wrap">
   <div class="thead">
     <div>
-      <h1>自对弈训练器 · 全功能实验台 v4.8</h1>
+      <h1>自对弈训练器 · 全功能实验台 v5.1</h1>
       <p>v4.8 在 v4.7 全链路上补齐<strong>自由度与可观测性</strong>：ResNet18 模式可实时调网络规模（32→256 通道 / 5→15 残差块）、SE 注意力、学习率、batch、梯度累积、回放池、8 向增强、价值头权重，无需重启服务；仪表盘补全训练步数 / Top3 / 价值 MAE / 学习率曲线 / 回放池 / 参数量 / 设备。保留 Rapfi 官方训练器、7 权重自对弈、蒸馏与样本池。</p>
     </div>
     <div class="badge" id="runBadge">待机</div>
@@ -2345,7 +2345,7 @@ function vcfFirst(color, left, dl){
 }
 function vcfSearch(color, left){
   if (vcfAbort || aborted) return -1;
-  if (++vcfNodes > 5000) { vcfAbort = true; return -1; }
+  if (++vcfNodes > 12000) { vcfAbort = true; return -1; }
   if ((vcfNodes & 15) === 0 && performance.now() > vcfDeadline) { vcfAbort = true; return -1; }
   if (left <= 0) return -1;
   const opp = color === BLACK ? WHITE : BLACK;
@@ -2412,7 +2412,7 @@ function setupPos(color, level){
 let vctNodes = 0, vctAbort = false, vctDeadline = 0;
 function vctOut(){
   if (vctAbort || aborted) return true;
-  if (++vctNodes > 48000) { vctAbort = true; return true; }
+  if (++vctNodes > 120000) { vctAbort = true; return true; }
   if ((vctNodes & 63) === 0 && performance.now() > vctDeadline) { vctAbort = true; return true; }
   return false;
 }
@@ -2467,8 +2467,9 @@ function vctSearch(color, left){
         for (const j of nearSet()) { board[j] = opp; if (isWin(j, opp)) { lost = true; board[j] = EMPTY; break; } board[j] = EMPTY; }
         if (!lost) {
           board[blk] = opp;
-          if (findFatal(opp, nearSet()).length > 0) lost = true;
-          else if (vctSearch(color, left - 1) < 0) lost = true;
+          /* 连续冲四时对方被迫应手，没有闲手兑现自己的四三；
+             旧版用 findFatal(opp) 剪枝，把所有"我方持续将军"的必胜线路误判为失败。 */
+          if (vctSearch(color, left - 1) < 0) lost = true;
           board[blk] = EMPTY;
         }
         if (!lost) win = true;
@@ -2629,7 +2630,10 @@ function mateSearch(color, maxPlies, deadline){
   return null;
 }
 
-function planRoots(color, vcfMs){
+function uniqMoves(a){ const seen = new Set(), out = []; for (const i of a) { if (i >= 0 && !seen.has(i)) { seen.add(i); out.push(i); } } return out; }
+let deepSearch = false;                       /* 实战=true；训练固定节点=false，避免拖慢自对弈 */
+function mateBudget(vcfMs){ return deepSearch ? Math.max(600, vcfMs * 3) : vcfMs * 2; }
+function planRoots(color, vcfMs, deep){
   const opp = color === BLACK ? WHITE : BLACK;
   const stones = nStones;
   if (!stones) return { immediate: CENTER, roots: [], win: true };
@@ -2638,19 +2642,34 @@ function planRoots(color, vcfMs){
   for (const i of cells) { board[i] = color; const w = isWin(i, color); board[i] = EMPTY; if (w) return { immediate: i, roots: [], win: true }; }
   const threats = [];
   for (const i of cells) { board[i] = opp; const w = isWin(i, opp); board[i] = EMPTY; if (w) threats.push(i); }
+  /* 先算自己的必胜杀：只要我能连续冲四取胜，对方就没有闲手兑现四三威胁。
+     旧版把 findFatal(opp) 写成 immediate 直接返回，搜索完全不启动（0ms / 0 节点），
+     训练出的权重根本没被用上——这正是"练了三万盘还秒走臭棋"的根因。 */
+  if (cfg.vcf >= 6 && vcfMs > 0 && threats.length === 0) {
+    const ms = mateSearch(color, cfg.vcf, performance.now() + mateBudget(vcfMs));
+    if (ms) return { immediate: ms.move, roots: [], win: true, mate: { side: 'me', plies: ms.plies } };
+  }
   if (threats.length) {
-    /* 对方下一手即可成五：冲四是绝对先手，我方除立即成五(已在前面处理)外必须应答，
-       严禁用未验证的"我方连杀"替代防守（连杀假设对方会应，而对方此刻会直接赢） */
     if (threats.length >= 2) return { immediate: orderMoves(cells, color, 1, -1, null)[0], roots: [], win: false, wr: 0.001, mate: { side: 'opp', plies: 1 } };
+    /* 单点成五威胁要应，但把"我方冲四"也交给搜索：可以先将军再解围。 */
+    const four = [];
+    for (const i of cells) if (makesFour(i, color)) four.push(i);
+    if (four.length) {
+      const roots = uniqMoves(four.concat(threats, orderMoves(cells, color, 4, -1, null)));
+      return { immediate: -1, roots: roots.slice(0, Math.max(6, cfg.width)), win: false, wr: 0.3 };
+    }
     return { immediate: threats[0], roots: [], win: false, wr: 0.3 };
   }
   const mineF = findFatal(color, cells);
   if (mineF.length) return { immediate: orderMoves(mineF, color, 1, -1, null)[0], roots: [], win: true, mate: { side: 'me', plies: 2 } };
   const theirF = findFatal(opp, cells);
-  if (theirF.length) return { immediate: orderMoves(theirF, color, 1, -1, null)[0], roots: [], win: false, wr: 0.35 };
-  if (cfg.vcf >= 6 && vcfMs > 0) {
-    const ms = mateSearch(color, 6, performance.now() + vcfMs * 2);
-    if (ms) return { immediate: ms.move, roots: [], win: true, mate: { side: 'me', plies: ms.plies } };
+  if (theirF.length) {
+    /* 对方有四三/双四威胁：旧版 immediate=防点，0 节点。
+       现在把防点 + 我方全部冲四（先手夺回节奏）+ 结构要点一起交给搜索。 */
+    const four = [];
+    for (const i of cells) if (makesFour(i, color)) four.push(i);
+    const roots = uniqMoves(four.concat(theirF, orderMoves(cells, color, Math.max(6, Math.floor(cfg.width / 2)), -1, null)));
+    return { immediate: -1, roots: roots.slice(0, Math.max(8, cfg.width)), win: false, wr: 0.35 };
   }
   if (stones <= 2) {
     /* 白2 平衡应法（专业定式常识）：
@@ -2849,7 +2868,8 @@ function choose(color, level, budget){
   const capNodes = typeof budget === 'number' ? 0 : (budget.maxNodes || 0);
   const t0 = performance.now();
   nodes = 0; ttHits = 0;
-  const pl = planRoots(color, budget && budget.planMs != null ? budget.planMs : Math.min(1200, timeMs * 0.15));
+  deepSearch = !(budget && budget.planMs != null);
+  const pl = planRoots(color, budget && budget.planMs != null ? budget.planMs : Math.min(1800, timeMs * 0.2), deepSearch);
   if (pl.immediate === -2) {
     const r = searchRoots(color, pl.roots, Math.min(1500, timeMs), capNodes);
     r.wr = 0.001;
@@ -2889,7 +2909,8 @@ chan.onmessage = function(ev){
   } else if (m.t === 'plan') {
     board = Int8Array.from(m.board);
     setupPos(m.color, m.level);
-    const pl = planRoots(m.color, m.vcfMs || 800);
+    deepSearch = !!m.deep;
+    const pl = planRoots(m.color, m.vcfMs || 800, deepSearch);
     chan.postMessage({ t: 'plan', rid: m.rid, immediate: pl.immediate, roots: pl.roots, win: !!pl.win, wr: pl.wr != null ? pl.wr : undefined, mate: pl.mate || null, book: anyVerdict(), wr0: scoreToWr(evalFor(m.color)) });
   } else if (m.t === 'search') {
     board = Int8Array.from(m.board);
@@ -3659,7 +3680,7 @@ function startSearchLocal(color, budgetMs, nodesWan, onDone){
       c.postMessage({ t: 'search', rid: seq, wid: i, board: snapshot, color: color, level: level, roots: groups[i], timeMs: budgetMs, maxNodes: perNodes });
     }
   };
-  chan0.postMessage({ t: 'plan', rid: seq, board: snapshot, color: color, level: level, vcfMs: Math.min(1200, budgetMs * 0.15) });
+  chan0.postMessage({ t: 'plan', rid: seq, board: snapshot, color: color, level: level, vcfMs: Math.min(1800, budgetMs * 0.2), deep: true });
 }
 
 /* ---- 落子声：WebAudio 实时合成，清脆石击 + 木质低鸣，无音频文件依赖 ---- */
